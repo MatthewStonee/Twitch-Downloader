@@ -1,0 +1,78 @@
+# AGENTS.md — Twitch Downloader (macOS)
+
+Native macOS SwiftUI front end for [TwitchDownloaderCLI](https://github.com/lay295/TwitchDownloader).
+The official GUI is Windows-only (WPF); this app runs the CLI as a subprocess instead.
+**Do not port the WPF code.** This is the only agent instruction file for the project (no CLAUDE.md).
+
+## Environment
+- Apple Silicon, Xcode 27.2, deployment target **macOS 14.0** (set per target; the project-level
+  value is still 27.0 but every target overrides it).
+- Project file is Xcode 27's text format: `Twitch Downloader.xcodeproj/project.xcproj`.
+  Groups are **folder-synced**: any file dropped into `Twitch Downloader/`, `Twitch DownloaderTests/`
+  or `Twitch DownloaderUITests/` is picked up automatically. Change build settings through Xcode
+  (or the Xcode MCP `UpdateTargetBuildSetting` tool), not by hand.
+- **App Sandbox is OFF** (it blocks launching external binaries and writing to arbitrary folders).
+  Hardened Runtime stays on. Personal use only; not distributed.
+- CLI binary: `bin/TwitchDownloaderCLI` (v1.56.5) at the project root, gitignored, already
+  unquarantined. Never move it into a source folder or add it to a target.
+- FFmpeg: Homebrew, `/opt/homebrew/bin/ffmpeg`.
+- No third-party dependencies. No SwiftData/Core Data in v1; settings live in `@AppStorage`.
+
+## Build & test
+```bash
+xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' build
+xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test
+# unit tests only (fast loop)
+xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test -only-testing:"Twitch DownloaderTests"
+# opt-in integration test (hits the network, runs the real CLI)
+TEST_RUNNER_TD_INTEGRATION=1 xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test -only-testing:"Twitch DownloaderTests/IntegrationTests"
+```
+Run build + test after every change and fix failures before moving on.
+`xcodebuild` forwards `TEST_RUNNER_`-prefixed env vars to the test process with the prefix stripped.
+
+## Architecture
+| Layer | Type | Notes |
+|---|---|---|
+| Args | `CLIArgumentBuilder` | Pure functions: job options → `[String]`. No side effects. |
+| Parsing | `LineSplitter`, `ProgressParser`, `InfoParser` | Pure. Bytes → lines (split on `\r` **and** `\n`); line → progress/status/error. |
+| Input | `TwitchID`, `TimeCode`, `Validation`, `HexColor`, `OutputPathResolver` | Pure validation/normalisation. |
+| Binaries | `BinaryLocator` | Settings path → project `bin/` (DEBUG, via `#filePath`) → common dirs. Filesystem probe injected for tests. |
+| Process | `CommandRunner` protocol, `ProcessCommandRunner`, `FakeCommandRunner` (tests) | Streams output line by line as `AsyncThrowingStream`; cancelling the consuming task terminates the CLI and its child ffmpeg. |
+| Queue | `DownloadJob`, `JobQueue` (`@Observable`, MainActor) | In-memory, one job at a time; queued/running/done/failed/cancelled. |
+| UI | One tab per feature + queue panel + log panel + `Settings` scene | Native `Form`s; ⌘, Settings, ⌘. cancel. |
+
+Concurrency: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`; the test target does not.
+Pure/core types are declared `nonisolated` so tests and background code can call them synchronously.
+
+## CLI facts (verified against v1.56.5 — never guess flags; check `bin/TwitchDownloaderCLI <verb> --help`)
+- Verbs used: `videodownload`, `clipdownload`, `chatdownload`, `chatrender`, `info` (for quality lists).
+- `--help` prints to stderr and exits **1**.
+- All progress/log output goes to **stdout**: `[STATUS] - …`, `[INFO] - …`, `[WARNING] - …`, `[ERROR] - …`,
+  `<FFMPEG> …`. Percent updates rewrite the same line with `\r` (no `\n` until the phase changes).
+- Exit codes: 0 success; 1 handled error (e.g. `[ERROR] - Unable to parse Clip ID/URL.`);
+  134 unhandled .NET exception (`Unhandled exception. System.…` on stderr).
+- `--collision` defaults to `Prompt`, which reads stdin. The app **always** passes `--collision`
+  and gives the process `/dev/null` as stdin so it can never hang.
+- Without `--ffmpeg-path` the CLI only checks PATH and the working dir; GUI apps don't have
+  `/opt/homebrew/bin` on PATH, so the app **always** passes `--ffmpeg-path`.
+- Default-true booleans must be assigned (`--banner=false`); default-false ones are bare (`--embed-images`).
+- `chatrender -h` means `--chat-height`, not help. The app uses long-form flags everywhere.
+- Times: `#ms`, `#s`, `#m`, `#h` or `##:##:##`. The app normalises trims to `<seconds>s`.
+- `-q` matching: exact name → keywords (`best`/`source`, `worst`, `audio`) → resolution regex →
+  silent fallback to best.
+
+## Decisions
+- Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
+- Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start.
+- `--banner=false` is always passed.
+- Out of scope for v1: Twitch login/OAuth, download history, auto-updates, bundling binaries.
+
+## Testing
+- Swift Testing for unit tests; XCUITest for UI smoke tests (app launched with `-UITestMode`,
+  which uses a stub runner/binaries and in-memory settings).
+- Progress-parser fixtures in `Twitch DownloaderTests/Fixtures/` are **real** CLI stdout captured
+  byte-for-byte (they contain `\r`). Re-capture them if the CLI is upgraded.
+- No test hits the network except the opt-in `IntegrationTests` (`TD_INTEGRATION=1`).
+
+## Git
+- Commit after each milestone with a clear message. `bin/`, DerivedData, xcuserdata, .DS_Store are ignored.

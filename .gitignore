@@ -1,0 +1,13 @@
+# CLI / ffmpeg binaries live here locally; never commit them
+bin/
+
+# Xcode
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.moved-aside
+
+# macOS
+.DS_Store
