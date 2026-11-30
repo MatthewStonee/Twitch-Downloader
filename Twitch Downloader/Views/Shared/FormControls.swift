@@ -264,6 +264,45 @@ struct BinaryStatusBanner: View {
     }
 }
 
+/// JSON / HTML / Text for chat downloads (Chat tab and the VOD tab's companion chat).
+struct ChatFormatPicker: View {
+    @Binding var selection: ChatFormat
+    var identifier: String
+
+    var body: some View {
+        Picker("Format", selection: $selection) {
+            ForEach(ChatFormat.allCases) { format in Text(format.label).tag(format) }
+        }
+        .pickerStyle(.segmented)
+        .tint(.controlFill)
+        .fixedSize()
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// `--embed-images`; meaningless for plain text, so disabled there.
+struct EmbedImagesToggle: View {
+    @Binding var isOn: Bool
+    var format: ChatFormat
+    var identifier: String
+    /// false puts the explanation in a tooltip, for a single-row layout.
+    var showsDetail = true
+
+    private let detail = "Include emotes and badges for offline rendering. This increases file size."
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text("Embed images")
+            if showsDetail {
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .help(detail)
+        .disabled(format == .txt)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 /// Visible only when the tool's Trim switch is on.
 struct TrimFields: View {
     @Binding var start: String

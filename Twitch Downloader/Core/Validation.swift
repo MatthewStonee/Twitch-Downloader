@@ -60,6 +60,30 @@ nonisolated struct VideoForm: Equatable, Sendable {
         return .valid(.video(VideoDownloadOptions(videoID: id, outputURL: output, quality: quality,
                                                   trimStart: trim.start, trimEnd: trim.end)))
     }
+
+    /// Everything "Add to Queue" should queue. With `chat`, the VOD's chat comes first (it's
+    /// quick, so it survives cancelling a long VOD), with the same id and trim, saved next to
+    /// the video. The CLI has no combined verb, so these are two ordinary jobs.
+    func validateJobs(durationSeconds: Double? = nil, chat: CompanionChat?) -> Validated<[JobOptions]> {
+        let validated = validate(durationSeconds: durationSeconds)
+        guard case .valid(let options) = validated, case .video(let video) = options else {
+            return .invalid(validated.issues)
+        }
+        guard let chat else { return .valid([options]) }
+        let chatOptions = ChatDownloadOptions(
+            id: video.videoID,
+            outputURL: FileNamer.companionChatURL(for: video.outputURL, format: chat.format),
+            trimStart: video.trimStart, trimEnd: video.trimEnd,
+            embedImages: chat.embedImages && chat.format != .txt
+        )
+        return .valid([.chatDownload(chatOptions), options])
+    }
+}
+
+/// The chat download the VOD tab can queue alongside a video.
+nonisolated struct CompanionChat: Equatable, Sendable {
+    var format: ChatFormat = .json
+    var embedImages = false
 }
 
 nonisolated struct ChatDownloadForm: Equatable, Sendable {

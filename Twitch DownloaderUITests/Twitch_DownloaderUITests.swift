@@ -188,6 +188,44 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
+    func testVODWithChatQueuesChatThenVideo() throws {
+        let app = launchApp()
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+
+        let includeChat = element("vod.includeChat", in: app)
+        XCTAssertFalse(element("vod.chatFormat", in: app).exists, "chat options hidden until the switch is on")
+        includeChat.click()
+        let html = element("vod.chatFormat", in: app).radioButtons["HTML"]
+        XCTAssertTrue(wait(html, NSPredicate(format: "isHittable == true"), timeout: 5),
+                      "chat options appear on screen, not below the fold")
+        let caption = element("vod.chatOutput", in: app)
+        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "Xbox E3 2019 Briefing - Chat.json"), timeout: 5),
+                      "\(caption.value ?? "")")
+        html.click()
+        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "- Chat.html"), timeout: 5))
+
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+        app.buttons["activity.disclosure"].click()
+
+        let chatRow = element("job.Xbox E3 2019 Briefing (chat)", in: app)
+        let videoRow = element("job.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(chatRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(videoRow.waitForExistence(timeout: 5))
+        XCTAssertLessThan(chatRow.frame.minY, videoRow.frame.minY, "chat is queued before the video")
+        let finished = app.buttons.matching(identifier: "job.showInFinder")
+        XCTAssertTrue(wait(finished.element(boundBy: 1), NSPredicate(format: "exists == true"), timeout: 15),
+                      "both jobs finished")
+
+        XCTAssertTrue(element("vod.chatFormat", in: app).exists, "the switch stays on for the next VOD")
+    }
+
+    @MainActor
     func testChatDownloadFormatSwitchesExtension() throws {
         let app = launchApp()
         selectTab("Chat", in: app)

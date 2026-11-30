@@ -7,6 +7,10 @@ nonisolated enum SettingsKey {
     static let outputFolder = "outputFolder"
     static let defaultQuality = "defaultQuality"
     static let collisionPolicy = "collisionPolicy"
+    // The VOD tab's "Also download chat" choices, remembered between launches.
+    static let vodIncludesChat = "vodIncludesChat"
+    static let vodChatFormat = "vodChatFormat"
+    static let vodChatEmbedImages = "vodChatEmbedImages"
 }
 
 /// Read-only view of the settings for code that isn't a SwiftUI view (the queue reads

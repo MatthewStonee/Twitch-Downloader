@@ -9,6 +9,9 @@ struct VideoDownloadView: View {
     @AppStorage(SettingsKey.defaultQuality) private var defaultQuality = QualityChoice.best.label
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
     @AppStorage(SettingsKey.ffmpegPath) private var ffmpegPath = ""
+    @AppStorage(SettingsKey.vodIncludesChat) private var includeChat = false
+    @AppStorage(SettingsKey.vodChatFormat) private var chatFormat = ChatFormat.json
+    @AppStorage(SettingsKey.vodChatEmbedImages) private var chatEmbedImages = false
 
     @State private var form = VideoForm()
     @State private var loader = InfoLoader()
@@ -31,10 +34,22 @@ struct VideoDownloadView: View {
                 Toggle("Trim", isOn: $form.trimEnabled)
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("vod.trim")
+                Divider().frame(height: 18)
+                Toggle("Include chat", isOn: $includeChat)
+                    .toggleStyle(.switch)
+                    .help("Also download this VOD's chat. It downloads first, trimmed to match the video.")
+                    .accessibilityIdentifier("vod.includeChat")
             }
             if form.trimEnabled {
                 TrimFields(start: $form.trimStart, end: $form.trimEnd,
                            duration: loader.info?.durationSeconds, identifier: "vod")
+            }
+            if includeChat {
+                HStack(spacing: 24) {
+                    ChatFormatPicker(selection: $chatFormat, identifier: "vod.chatFormat")
+                    EmbedImagesToggle(isOn: $chatEmbedImages, format: chatFormat,
+                                      identifier: "vod.chatEmbedImages", showsDetail: false)
+                }
             }
             Divider()
             OutputFileField(path: $form.outputPath,
@@ -42,6 +57,12 @@ struct VideoDownloadView: View {
                             suggestedName: "\(baseName).\(fileExtension)", defaultFolder: folderURL, identifier: "vod")
             if form.quality == .audioOnly {
                 Text("Audio only saves an .m4a file.").font(.callout).foregroundStyle(.secondary)
+            }
+            if includeChat, let chatFileName {
+                Text("Chat downloads first, trimmed to match, as “\(chatFileName)” in the same folder.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("vod.chatOutput")
             }
         }
         .onChange(of: defaultQuality, initial: true) {
@@ -68,8 +89,20 @@ struct VideoDownloadView: View {
     private var baseName: String { FileNamer.baseName(id: videoID ?? "vod", info: loader.info) }
     private var fileExtension: String { form.quality == .audioOnly ? "m4a" : "mp4" }
 
-    private var validation: Validated<JobOptions> {
-        form.validate(durationSeconds: loader.info?.durationSeconds)
+    private var companionChat: CompanionChat? {
+        includeChat ? CompanionChat(format: chatFormat, embedImages: chatEmbedImages) : nil
+    }
+
+    private var validation: Validated<[JobOptions]> {
+        form.validateJobs(durationSeconds: loader.info?.durationSeconds, chat: companionChat)
+    }
+
+    /// The companion chat's file name, derived from whatever the output field holds now.
+    private var chatFileName: String? {
+        let path = form.outputPath.trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty else { return nil }
+        let videoURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        return FileNamer.companionChatURL(for: videoURL, format: chatFormat).lastPathComponent
     }
 
     private var binaryIssues: [ValidationIssue] {
@@ -106,8 +139,14 @@ struct VideoDownloadView: View {
     }
 
     private func download() {
-        guard canDownload, let options = validation.value else { return }
-        environment.enqueue(options, title: loader.info?.title ?? videoID ?? "VOD")
+        guard canDownload, let jobs = validation.value else { return }
+        let videoTitle = loader.info?.title ?? videoID ?? "VOD"
+        // Same titles as the Chat tab uses, so history rows read the same either way.
+        let chatTitle = loader.info.map { "\($0.title) (chat)" } ?? "Chat \(videoID ?? "")"
+        for options in jobs {
+            let title = if case .chatDownload = options { chatTitle } else { videoTitle }
+            environment.enqueue(options, title: title)
+        }
         form.input = ""
         form.outputPath = ""
         form.trimEnabled = false

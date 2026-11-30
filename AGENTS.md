@@ -73,6 +73,12 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start
   and also follows the CLI's `'<old>' will be renamed to '<new>'` message.
 - `--banner=false` is always passed.
+- VOD tab "Include chat" switch (next to Trim; choice, format and embed images remembered via
+  `SettingsKey.vodIncludesChat`/`vodChatFormat`/`vodChatEmbedImages`): `VideoForm.validateJobs`
+  queues a `chatdownload` **before** the VOD (it's quick, so it survives cancelling a long VOD),
+  with the same id and trim, saved as `<video name> - Chat.<ext>` next to the video
+  (`FileNamer.companionChatURL`). The CLI has no combined verb, so these are two ordinary,
+  independent jobs (separate cancel and history entries; no history format change).
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
   `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
 - Out of scope: Twitch login/OAuth, auto-updates, bundling binaries.

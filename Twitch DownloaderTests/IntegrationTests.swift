@@ -39,4 +39,40 @@ struct IntegrationTests {
         let size = try FileManager.default.attributesOfItem(atPath: job.outputURL.path(percentEncoded: false))[.size] as? Int
         #expect((size ?? 0) > 100_000)
     }
+
+    /// The VOD tab's "Include chat": a 20 s slice of the fixture VOD at the lowest quality,
+    /// plus its chat, queued exactly as the form does it (chat first, same id and trim).
+    @Test func downloadsAVODWithItsChat() async throws {
+        let locator = BinaryLocator.live
+        let cli = try #require(locator.locate(.cli, settingsPath: ProcessInfo.processInfo.environment["TD_CLI_PATH"]).url,
+                               "TwitchDownloaderCLI not found (put it in bin/ or set TD_CLI_PATH)")
+        let ffmpeg = try #require(locator.locate(.ffmpeg, settingsPath: nil).url, "ffmpeg not found")
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "td-integration-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tempRoot = directory.appending(path: "jobs", directoryHint: .isDirectory)
+
+        let form = VideoForm(input: "436785577", outputPath: directory.appending(path: "E3 2019.mp4").path(percentEncoded: false),
+                             quality: .worst, trimEnabled: true, trimStart: "0:30", trimEnd: "0:50")
+        let options = try #require(form.validateJobs(durationSeconds: 7470, chat: CompanionChat()).value)
+
+        let queue = JobQueue(runner: ProcessCommandRunner(),
+                             makeContext: { options in JobContext(cliURL: cli, ffmpegURL: options.needsFFmpeg ? ffmpeg : nil,
+                                                                  collision: .rename,
+                                                                  workingDirectory: FileManager.default.temporaryDirectory,
+                                                                  jobTempRoot: tempRoot) })
+        let jobs = options.map { queue.enqueue($0, title: $0.kindName) }
+        await queue.waitUntilIdle()
+
+        let (chat, video) = (jobs[0], jobs[1])
+        #expect(chat.status == .done, "chat log:\n\(chat.logText)")
+        #expect(video.status == .done, "video log:\n\(video.logText)")
+        #expect(chat.outputURL.lastPathComponent == "E3 2019 - Chat.json")
+        #expect(try #require(chat.finishedAt) <= (try #require(video.finishedAt)), "chat runs first")
+
+        let chatJSON = try JSONSerialization.jsonObject(with: Data(contentsOf: chat.outputURL)) as? [String: Any]
+        #expect(chatJSON?["comments"] is [Any], "a real chat JSON")
+        let size = try FileManager.default.attributesOfItem(atPath: video.outputURL.path(percentEncoded: false))[.size] as? Int
+        #expect((size ?? 0) > 10_000)
+    }
 }

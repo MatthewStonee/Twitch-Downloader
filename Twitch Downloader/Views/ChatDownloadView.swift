@@ -23,13 +23,7 @@ struct ChatDownloadView: View {
             }
             Divider()
             HStack(spacing: 24) {
-                Picker("Format", selection: $form.format) {
-                    ForEach(ChatFormat.allCases) { format in Text(format.label).tag(format) }
-                }
-                .pickerStyle(.segmented)
-                .tint(.controlFill)
-                .fixedSize()
-                .accessibilityIdentifier("chat.format")
+                ChatFormatPicker(selection: $form.format, identifier: "chat.format")
                 Toggle("Trim", isOn: $form.trimEnabled)
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("chat.trim")
@@ -38,13 +32,7 @@ struct ChatDownloadView: View {
                 TrimFields(start: $form.trimStart, end: $form.trimEnd,
                            duration: loader.info?.durationSeconds, identifier: "chat")
             }
-            Toggle(isOn: $form.embedImages) {
-                Text("Embed images")
-                Text("Include emotes and badges for offline rendering. This increases file size.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            .disabled(form.format == .txt)
-            .accessibilityIdentifier("chat.embedImages")
+            EmbedImagesToggle(isOn: $form.embedImages, format: form.format, identifier: "chat.embedImages")
             Divider()
             OutputFileField(path: $form.outputPath, allowedContentTypes: [contentType],
                             suggestedName: "\(baseName).\(form.format.fileExtension)", defaultFolder: folderURL, identifier: "chat")

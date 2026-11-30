@@ -196,6 +196,44 @@ struct ValidationTests {
         #expect(!VideoForm(input: "1", outputPath: "/tmp/v.mkv").validate().isValid)
     }
 
+    // MARK: VOD + companion chat
+
+    @Test func vodWithoutChatQueuesOnlyTheVideo() throws {
+        let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4")
+        let jobs = try #require(form.validateJobs(chat: nil).value)
+        #expect(jobs == [try #require(form.validate().value)])
+    }
+
+    @Test func vodWithChatQueuesChatFirstWithSameIDAndTrim() throws {
+        let form = VideoForm(input: "https://www.twitch.tv/videos/436785577", outputPath: "/tmp/Xbox - Briefing.mp4",
+                             quality: .named("720p30"), trimEnabled: true, trimStart: "1:00", trimEnd: "1:15")
+        let jobs = try #require(form.validateJobs(durationSeconds: 7470,
+                                                  chat: CompanionChat(format: .html, embedImages: true)).value)
+        try #require(jobs.count == 2)
+        guard case .chatDownload(let chat) = jobs[0], case .video(let video) = jobs[1] else {
+            Issue.record("expected [chat, video], got \(jobs.map(\.kindName))"); return
+        }
+        #expect(video == VideoDownloadOptions(videoID: "436785577", outputURL: URL(fileURLWithPath: "/tmp/Xbox - Briefing.mp4"),
+                                              quality: .named("720p30"), trimStart: 60, trimEnd: 75))
+        #expect(chat == ChatDownloadOptions(id: "436785577", outputURL: URL(fileURLWithPath: "/tmp/Xbox - Briefing - Chat.html"),
+                                            trimStart: 60, trimEnd: 75, embedImages: true))
+    }
+
+    @Test func companionTextChatNeverEmbedsImages() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/v.mp4")
+        let jobs = try #require(form.validateJobs(chat: CompanionChat(format: .txt, embedImages: true)).value)
+        guard case .chatDownload(let chat) = jobs.first else { Issue.record("chat should be first"); return }
+        #expect(chat.embedImages == false)
+        #expect(chat.outputURL.lastPathComponent == "v - Chat.txt")
+    }
+
+    @Test func invalidVODQueuesNothingEvenWithChat() {
+        let form = VideoForm(input: "https://clips.twitch.tv/SomeClipSlug", outputPath: "/tmp/v.mp4")
+        let result = form.validateJobs(chat: CompanionChat())
+        #expect(result.value == nil)
+        #expect(result.issues == form.validate().issues)
+    }
+
     // MARK: Chat download
 
     @Test func chatAcceptsVODsAndClips() {
@@ -284,6 +322,16 @@ struct FileNamerTests {
     @Test func pathJoinsFolderNameAndExtension() {
         #expect(FileNamer.path(folder: URL(fileURLWithPath: "/Users/me/Movies", isDirectory: true),
                                baseName: "XBOX - Breathtaking", ext: "mp4") == "/Users/me/Movies/XBOX - Breathtaking.mp4")
+    }
+
+    @Test(arguments: [
+        ("/Users/me/Movies/Xbox - Briefing.mp4", ChatFormat.json, "/Users/me/Movies/Xbox - Briefing - Chat.json"),
+        ("/Users/me/Movies/Xbox - Briefing.m4a", .html, "/Users/me/Movies/Xbox - Briefing - Chat.html"),
+        ("/tmp/E3 2019 (1).mp4", .txt, "/tmp/E3 2019 (1) - Chat.txt"),
+    ])
+    func companionChatSitsNextToTheVideo(_ video: String, _ format: ChatFormat, _ expected: String) {
+        #expect(FileNamer.companionChatURL(for: URL(fileURLWithPath: video), format: format)
+            .path(percentEncoded: false) == expected)
     }
 }
 

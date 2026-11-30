@@ -32,4 +32,12 @@ nonisolated enum FileNamer {
     static func path(folder: URL, baseName: String, ext: String) -> String {
         folder.appending(path: "\(baseName).\(ext)", directoryHint: .notDirectory).path(percentEncoded: false)
     }
+
+    /// The chat file saved alongside a VOD: same folder, "<video name> - Chat.<ext>"
+    /// (the Chat tab's naming, so both tabs agree).
+    static func companionChatURL(for videoURL: URL, format: ChatFormat) -> URL {
+        let base = videoURL.deletingPathExtension().lastPathComponent
+        return videoURL.deletingLastPathComponent()
+            .appending(path: "\(base) - Chat.\(format.fileExtension)", directoryHint: .notDirectory)
+    }
 }
