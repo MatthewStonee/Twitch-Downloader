@@ -64,7 +64,8 @@ final class AppEnvironment {
             guard let url = ffmpeg.url else { throw JobSetupError(message: ffmpeg.problem ?? "ffmpeg not found.") }
             ffmpegURL = url
         }
+        let temp = FileManager.default.temporaryDirectory
         return JobContext(cliURL: cliURL, ffmpegURL: ffmpegURL, collision: settings.collisionPolicy,
-                          workingDirectory: FileManager.default.temporaryDirectory)
+                          workingDirectory: temp, jobTempRoot: temp.appending(path: "TwitchDownloaderJobs"))
     }
 }

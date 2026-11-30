@@ -225,6 +225,18 @@ nonisolated enum Validation {
         return (startValue, endValue)
     }
 
+    /// Hides "please fill this in" messages for fields the user hasn't touched yet; the
+    /// Download button is disabled anyway, so the form stays calm until there's input.
+    static func visible(_ issues: [ValidationIssue], hasInput: Bool, hasOutput: Bool) -> [ValidationIssue] {
+        issues.filter { issue in
+            switch issue.field {
+            case .input: hasInput
+            case .output: hasOutput
+            case .trim, .render, .binaries: true
+            }
+        }
+    }
+
     /// Problems that block starting any job: a missing CLI, or a missing ffmpeg when the
     /// job needs it.
     static func binaryIssues(cli: LocateResult, ffmpeg: LocateResult, needsFFmpeg: Bool) -> [ValidationIssue] {

@@ -32,16 +32,31 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
+    private func selectTab(_ title: String, in app: XCUIApplication) {
+        // SwiftUI's macOS TabView exposes AXRadioButton/AXTabButton, which XCUITest reports as `.tab`.
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let tab = app.tabs[title].exists ? app.tabs[title] : app.radioButtons[title]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), "tab \(title)\n\(app.tabGroups.firstMatch.debugDescription)")
+        tab.click()
+    }
+
+    @MainActor
+    private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    @MainActor
     func testAppLaunches() throws {
         let app = launchApp()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textFields["clip.input"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5) || app.textFields["clip.input"].exists)
         XCTAssertFalse(app.otherElements["binaryBanner"].exists, "stub binaries should be found")
     }
 
     @MainActor
     func testClipDownloadDisabledUntilInputIsValid() throws {
         let app = launchApp()
+        selectTab("Clip", in: app)
         let input = app.textFields["clip.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         let download = app.buttons["clip.download"]
@@ -63,6 +78,7 @@ final class Twitch_DownloaderUITests: XCTestCase {
     @MainActor
     func testClipGetInfoAndQueueRun() throws {
         let app = launchApp()
+        selectTab("Clip", in: app)
         let input = app.textFields["clip.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         replaceText(in: input, with: "BashfulHelpfulSalamanderPrimeMe")
@@ -74,5 +90,38 @@ final class Twitch_DownloaderUITests: XCTestCase {
         // The stub runner "downloads" in ~1.5 s; the finished row offers Show in Finder.
         XCTAssertTrue(app.buttons["job.showInFinder"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields["clip.input"].value as? String ?? "", "", "form resets after queueing")
+    }
+
+    @MainActor
+    func testTabsSwitch() throws {
+        let app = launchApp()
+        selectTab("Clip", in: app)
+        XCTAssertTrue(app.textFields["clip.input"].waitForExistence(timeout: 5))
+        selectTab("VOD", in: app)
+        XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["clip.input"].exists)
+    }
+
+    @MainActor
+    func testVODTrimValidation() throws {
+        let app = launchApp()
+        selectTab("VOD", in: app)
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        let download = app.buttons["vod.download"]
+        XCTAssertFalse(download.isEnabled)
+
+        replaceText(in: input, with: "https://www.twitch.tv/videos/436785577")
+        XCTAssertTrue(download.isEnabled, "valid VOD")
+
+        element("vod.trim", in: app).click()
+        XCTAssertFalse(download.isEnabled, "trim on with no times")
+
+        replaceText(in: app.textFields["vod.trimStart"], with: "2:00")
+        replaceText(in: app.textFields["vod.trimEnd"], with: "1:00")
+        XCTAssertFalse(download.isEnabled, "end before start")
+
+        replaceText(in: app.textFields["vod.trimEnd"], with: "3:00")
+        XCTAssertTrue(download.isEnabled, "valid trim")
     }
 }

@@ -100,6 +100,11 @@ final class DownloadJob: Identifiable {
 
     // MARK: Output
 
+    /// An app-side message in the log (not CLI output).
+    func note(_ text: String) {
+        appendLog(text, isError: false)
+    }
+
     func recordCommand(_ request: CommandRequest) {
         appendLog("$ " + request.displayString, isError: false)
     }

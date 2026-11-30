@@ -7,19 +7,24 @@ import Foundation
 /// `-h` means `--chat-height` (not help) in `chatrender`.
 nonisolated enum CLIArgumentBuilder {
 
-    static func arguments(for options: JobOptions, ffmpegURL: URL?, collision: CollisionPolicy) -> [String] {
+    /// - Parameter tempDirectory: passed as `--temp-path` for VOD downloads so the app can
+    ///   delete the CLI's segment cache itself (the CLI only cleans up on success).
+    static func arguments(for options: JobOptions, ffmpegURL: URL?, collision: CollisionPolicy,
+                          tempDirectory: URL? = nil) -> [String] {
         switch options {
-        case .video(let o): videoDownload(o, ffmpegURL: ffmpegURL, collision: collision)
+        case .video(let o): videoDownload(o, ffmpegURL: ffmpegURL, collision: collision, tempDirectory: tempDirectory)
         case .clip(let o): clipDownload(o, ffmpegURL: ffmpegURL, collision: collision)
         case .chatDownload(let o): chatDownload(o, collision: collision)
         case .chatRender(let o): chatRender(o, ffmpegURL: ffmpegURL, collision: collision)
         }
     }
 
-    static func videoDownload(_ o: VideoDownloadOptions, ffmpegURL: URL?, collision: CollisionPolicy) -> [String] {
+    static func videoDownload(_ o: VideoDownloadOptions, ffmpegURL: URL?, collision: CollisionPolicy,
+                              tempDirectory: URL? = nil) -> [String] {
         var args = ["videodownload", "--id", o.videoID, "--output", path(o.outputURL)]
         if let quality = o.quality.cliValue { args += ["--quality", quality] }
         args += trimArguments(start: o.trimStart, end: o.trimEnd)
+        if let tempDirectory { args += ["--temp-path", path(tempDirectory)] }
         args += ffmpegArguments(ffmpegURL)
         return args + common(collision)
     }

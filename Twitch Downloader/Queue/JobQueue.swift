@@ -7,6 +7,8 @@ nonisolated struct JobContext: Sendable {
     var ffmpegURL: URL?
     var collision: CollisionPolicy
     var workingDirectory: URL?
+    /// Parent folder for per-job VOD segment caches (`--temp-path`). nil leaves the CLI's default.
+    var jobTempRoot: URL?
 }
 
 nonisolated struct JobSetupError: LocalizedError {
@@ -25,6 +27,7 @@ final class JobQueue {
     @ObservationIgnored private let makeContext: (JobOptions) throws -> JobContext
     @ObservationIgnored private let fileExists: (URL) -> Bool
     @ObservationIgnored private let prepareDirectory: (URL) throws -> Void
+    @ObservationIgnored private let removeItem: (URL) throws -> Void
 
     /// - Parameters:
     ///   - makeContext: resolves binaries and settings when a job starts (so Settings
@@ -35,12 +38,14 @@ final class JobQueue {
         fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) },
         prepareDirectory: @escaping (URL) throws -> Void = {
             try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
-        }
+        },
+        removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) {
         self.runner = runner
         self.makeContext = makeContext
         self.fileExists = fileExists
         self.prepareDirectory = prepareDirectory
+        self.removeItem = removeItem
     }
 
     var isBusy: Bool { currentJob != nil }
@@ -118,12 +123,28 @@ final class JobQueue {
             return
         }
 
+        // Remember whether the output already existed, so a cancel only ever deletes a
+        // partial file this job created.
+        let outputExisted = fileExists(output)
+
+        // VOD segments can be gigabytes; give the CLI a per-job cache we always delete,
+        // because a cancelled (killed) CLI never cleans up its own.
+        var jobTemp: URL?
+        if case .video = job.options, let root = context.jobTempRoot {
+            let dir = root.appending(path: job.id.uuidString, directoryHint: .isDirectory)
+            if (try? prepareDirectory(dir)) != nil { jobTemp = dir }
+        }
+        defer {
+            if let jobTemp { try? removeItem(jobTemp) }
+        }
+
         let request = CommandRequest(
             executableURL: context.cliURL,
             arguments: CLIArgumentBuilder.arguments(
                 for: job.options.withOutputURL(output),
                 ffmpegURL: job.options.needsFFmpeg ? context.ffmpegURL : nil,
-                collision: context.collision
+                collision: context.collision,
+                tempDirectory: jobTemp
             ),
             workingDirectory: context.workingDirectory
         )
@@ -146,6 +167,9 @@ final class JobQueue {
         }
 
         if job.cancelRequested || Task.isCancelled {
+            if !outputExisted, fileExists(job.outputURL), (try? removeItem(job.outputURL)) != nil {
+                job.note("Removed the partial file \(job.outputURL.path(percentEncoded: false)).")
+            }
             job.markCancelled()
         } else {
             job.finish(exitCode: exitCode)

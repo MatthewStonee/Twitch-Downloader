@@ -237,4 +237,91 @@ struct JobQueueTests {
         await queue.waitUntilIdle()
         #expect(job.outputURL.path(percentEncoded: false) == "/tmp/td-fixtures/clip (1).mp4")
     }
+
+    // MARK: Cleanup
+
+    func makeQueue(_ runner: FakeCommandRunner, fs: FakeFileSystem, collision: CollisionPolicy = .rename,
+                   tempRoot: URL? = URL(fileURLWithPath: "/tmp/jobs")) -> JobQueue {
+        JobQueue(
+            runner: runner,
+            makeContext: { [cli, ffmpeg] _ in
+                JobContext(cliURL: cli, ffmpegURL: ffmpeg, collision: collision, jobTempRoot: tempRoot)
+            },
+            fileExists: fs.exists,
+            prepareDirectory: fs.createDirectory,
+            removeItem: fs.remove
+        )
+    }
+
+    func vod(_ name: String = "vod.mp4") -> JobOptions {
+        .video(VideoDownloadOptions(videoID: "436785577", outputURL: URL(fileURLWithPath: "/tmp/out/\(name)")))
+    }
+
+    @Test func videoJobsGetAPerJobTempFolderThatIsDeletedAfterwards() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events(try Fixture.events("videodownload")))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done)
+        let tempDir = "/tmp/jobs/\(job.id.uuidString)/"
+        let args = try #require(runner.requests.first?.arguments)
+        let tempArg = try #require(args.firstIndex(of: "--temp-path")).advanced(by: 1)
+        #expect(args[tempArg].hasPrefix("/tmp/jobs/\(job.id.uuidString)"))
+        #expect(fs.created.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
+        #expect(fs.removed.contains { $0.hasPrefix(String(tempDir.dropLast())) })
+        #expect(!fs.removed.contains("/tmp/out/vod.mp4"), "a finished download is never deleted")
+    }
+
+    @Test func otherJobsKeepTheCLIsSharedCache() async throws {
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events([.exited(0)]))
+        let queue = makeQueue(runner, fs: FakeFileSystem())
+        queue.enqueue(clip(), title: "clip")
+        queue.enqueue(.chatDownload(ChatDownloadOptions(id: "1", outputURL: URL(fileURLWithPath: "/tmp/c.json"))), title: "chat")
+        await queue.waitUntilIdle()
+        #expect(runner.requests.allSatisfy { !$0.arguments.contains("--temp-path") })
+    }
+
+    @Test func cancelDeletesThePartialFileItCreated() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Finalizing Video 0% [4/4]")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.statusText.hasPrefix("Finalizing") })
+        fs.add("/tmp/out/vod.mp4") // ffmpeg started writing the output
+
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .cancelled)
+        #expect(fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(job.log.contains { $0.text.hasPrefix("Removed the partial file /tmp/out/vod.mp4") })
+        #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/") }, "segment cache is removed on cancel too")
+    }
+
+    @Test func cancelNeverDeletesAFileThatExistedBefore() async {
+        let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 5% [2/4]")]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.progress == 0.05 })
+
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .cancelled)
+        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+    }
+
+    @Test func failedJobsKeepTheirOutput() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(1)]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        fs.add("/tmp/out/vod.mp4")
+        await queue.waitUntilIdle()
+        guard case .failed = job.status else { Issue.record("expected failure"); return }
+        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+    }
 }

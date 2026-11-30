@@ -178,3 +178,37 @@ struct BinaryStatusBanner: View {
         }
     }
 }
+
+/// Optional start/end trim for VOD and chat downloads.
+struct TrimFields: View {
+    @Binding var enabled: Bool
+    @Binding var start: String
+    @Binding var end: String
+    /// Video length from "Get Info", shown as a hint.
+    var duration: Double?
+    var identifier: String
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            Text("Trim")
+            if let duration {
+                Text("Video length \(TimeCode.format(duration))")
+            }
+        }
+        .accessibilityIdentifier("\(identifier).trim")
+        if enabled {
+            LabeledContent("Start") {
+                TextField("Start", text: $start, prompt: Text("0:00:00"))
+                    .labelsHidden()
+                    .frame(maxWidth: 140)
+                    .accessibilityIdentifier("\(identifier).trimStart")
+            }
+            LabeledContent("End") {
+                TextField("End", text: $end, prompt: Text(duration.map(TimeCode.format) ?? "1:00:00"))
+                    .labelsHidden()
+                    .frame(maxWidth: 140)
+                    .accessibilityIdentifier("\(identifier).trimEnd")
+            }
+        }
+    }
+}

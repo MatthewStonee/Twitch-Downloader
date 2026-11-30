@@ -75,6 +75,18 @@ struct CLIArgumentBuilderTests {
         #expect(args.contains(["--quality", "worst"]))
     }
 
+    @Test func vodTempPathGoesBeforeFFmpeg() {
+        let options = VideoDownloadOptions(videoID: "1", outputURL: movies.appending(path: "v.mp4"))
+        let temp = URL(fileURLWithPath: "/tmp/jobs/ABC", isDirectory: true)
+        #expect(CLIArgumentBuilder.arguments(for: .video(options), ffmpegURL: ffmpeg, collision: .rename,
+                                             tempDirectory: temp) == [
+            "videodownload", "--id", "1", "--output", "/Users/me/Movies/v.mp4",
+            "--temp-path", "/tmp/jobs/ABC/",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
     // MARK: Chat download
 
     @Test func chatDownloadJSONWithEmbeds() {

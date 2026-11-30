@@ -1,18 +1,20 @@
 import SwiftUI
 
 enum FeatureTab: String, CaseIterable, Identifiable {
-    case clip
+    case vod, clip
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .vod: "VOD"
         case .clip: "Clip"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .vod: "play.rectangle"
         case .clip: "film"
         }
     }
@@ -22,13 +24,16 @@ struct ContentView: View {
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
     @AppStorage(SettingsKey.ffmpegPath) private var ffmpegPath = ""
-    @SceneStorage("selectedTab") private var selectedTab = FeatureTab.clip
+    @SceneStorage("selectedTab") private var selectedTab = FeatureTab.vod
 
     var body: some View {
         VSplitView {
             VStack(spacing: 0) {
                 BinaryStatusBanner(problems: binaryProblems)
                 TabView(selection: $selectedTab) {
+                    VideoDownloadView()
+                        .tabItem { Label(FeatureTab.vod.title, systemImage: FeatureTab.vod.systemImage) }
+                        .tag(FeatureTab.vod)
                     ClipDownloadView()
                         .tabItem { Label(FeatureTab.clip.title, systemImage: FeatureTab.clip.systemImage) }
                         .tag(FeatureTab.clip)

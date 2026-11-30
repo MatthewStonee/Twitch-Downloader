@@ -68,15 +68,10 @@ struct ClipDownloadView: View {
 
     private var canDownload: Bool { validation.isValid && binaryIssues.isEmpty }
 
-    /// Hide "enter a URL" style messages until the user has typed something there.
     private var visibleIssues: [ValidationIssue] {
-        validation.issues.filter { issue in
-            switch issue.field {
-            case .input: !form.input.trimmingCharacters(in: .whitespaces).isEmpty
-            case .output: !form.outputPath.isEmpty
-            default: true
-            }
-        }
+        Validation.visible(validation.issues,
+                           hasInput: !form.input.trimmingCharacters(in: .whitespaces).isEmpty,
+                           hasOutput: !form.outputPath.isEmpty)
     }
 
     // MARK: Actions

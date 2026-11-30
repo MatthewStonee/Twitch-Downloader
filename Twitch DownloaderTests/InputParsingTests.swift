@@ -322,3 +322,17 @@ struct AppSettingsTests {
         #expect(QualityChoice(storedValue: choice.label) == choice)
     }
 }
+
+@Suite("Validation.visible")
+struct VisibleIssuesTests {
+    let all: [ValidationIssue] = [
+        .init(field: .input, message: "i"), .init(field: .output, message: "o"),
+        .init(field: .trim, message: "t"), .init(field: .render, message: "r"),
+    ]
+
+    @Test func untouchedFieldsStayQuiet() {
+        #expect(Validation.visible(all, hasInput: false, hasOutput: false).map(\.message) == ["t", "r"])
+        #expect(Validation.visible(all, hasInput: true, hasOutput: false).map(\.message) == ["i", "t", "r"])
+        #expect(Validation.visible(all, hasInput: true, hasOutput: true).count == 4)
+    }
+}

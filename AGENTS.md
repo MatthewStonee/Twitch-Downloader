@@ -94,6 +94,13 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   (found with `proc_listchildpids`), then SIGKILL after 3 s.
 - `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
   previous log line, so the log panel shows one line per phase.
+- A killed CLI never cleans up after itself, so the queue does:
+  - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<job id>`; that folder is deleted when
+    the job ends (any outcome). Other verbs keep the CLI's shared cache (emotes/badges are reused).
+  - On cancel, the output file is deleted **only if it didn't exist when the job started**
+    (never touches a pre-existing file). Failed jobs keep their output for inspection.
+- Verified on the real CLI: cancelling during `Finalizing Video [4/4]` (ffmpeg running) and
+  during `Downloading [2/4]` leaves no CLI/ffmpeg processes, no partial file and no segment cache.
 
 ## App structure & manual testing
 - `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.
