@@ -95,5 +95,19 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
   previous log line, so the log panel shows one line per phase.
 
+## App structure & manual testing
+- `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.
+  Launch argument `-UITestMode` swaps in `StubCommandRunner`, always-found binaries and a throwaway
+  UserDefaults suite (used by the XCUITests).
+- Each feature tab uses `FeatureForm` (scrolling grouped `Form` + fixed footer with issues and the
+  Download button) and an `InfoLoader` for "Get Info". Output paths auto-fill from the default
+  folder until the user edits them.
+- Settings keys live in `SettingsKey`; views use `@AppStorage`, the queue reads `AppSettings` at job start.
+- Manual run without touching your real Downloads folder: launch the built app with
+  `open "<DerivedData>/…/Twitch Downloader.app" --args -outputFolder /some/tmp/dir`
+  (UserDefaults argument domain; nothing is persisted).
+- A stale sandbox container for `Stone.Twitch-Downloader` may exist from before the sandbox was
+  turned off, which makes `defaults write Stone.Twitch-Downloader …` fail; prefer launch arguments.
+
 ## Git
 - Commit after each milestone with a clear message. `bin/`, DerivedData, xcuserdata, .DS_Store are ignored.

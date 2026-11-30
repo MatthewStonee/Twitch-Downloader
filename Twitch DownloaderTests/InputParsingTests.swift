@@ -254,3 +254,71 @@ struct ValidationTests {
         #expect(message.contains("/nowhere/TwitchDownloaderCLI"))
     }
 }
+
+@Suite("FileNamer")
+struct FileNamerTests {
+
+    @Test(arguments: [
+        ("Breathtaking ", "Breathtaking"),
+        ("E3 2019: Xbox / Briefing", "E3 2019- Xbox - Briefing"),
+        ("..hidden", "hidden"),
+        ("tab\tand\nnewline", "tab and newline"),
+        ("", "Untitled"),
+        ("   ", "Untitled"),
+    ])
+    func sanitises(_ raw: String, _ expected: String) {
+        #expect(FileNamer.safeFileName(raw) == expected)
+    }
+
+    @Test func truncatesLongNames() {
+        #expect(FileNamer.safeFileName(String(repeating: "a", count: 300)).count == 120)
+    }
+
+    @Test func baseNameUsesChannelAndTitle() {
+        let info = MediaInfo(title: "Breathtaking ", channel: "XBOX", durationSeconds: 23, qualities: [])
+        #expect(FileNamer.baseName(id: "Slug", info: info) == "XBOX - Breathtaking")
+        #expect(FileNamer.baseName(id: "Slug", info: nil) == "Slug")
+        #expect(FileNamer.baseName(id: "Slug", info: MediaInfo(title: "", channel: nil, qualities: [])) == "Slug")
+    }
+
+    @Test func pathJoinsFolderNameAndExtension() {
+        #expect(FileNamer.path(folder: URL(fileURLWithPath: "/Users/me/Movies", isDirectory: true),
+                               baseName: "XBOX - Breathtaking", ext: "mp4") == "/Users/me/Movies/XBOX - Breathtaking.mp4")
+    }
+}
+
+@Suite("AppSettings")
+struct AppSettingsTests {
+
+    func fresh() -> UserDefaults {
+        let name = "AppSettingsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @Test func defaults() {
+        let settings = AppSettings(defaults: fresh())
+        #expect(settings.cliPath.isEmpty)
+        #expect(settings.collisionPolicy == .rename)
+        #expect(settings.defaultQuality == .best)
+        #expect(settings.outputFolder.lastPathComponent == "Downloads")
+    }
+
+    @Test func storedValues() {
+        let defaults = fresh()
+        defaults.set("Overwrite", forKey: SettingsKey.collisionPolicy)
+        defaults.set("1080p60", forKey: SettingsKey.defaultQuality)
+        defaults.set("~/Movies", forKey: SettingsKey.outputFolder)
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.collisionPolicy == .overwrite)
+        #expect(settings.defaultQuality == .named("1080p60"))
+        #expect(settings.outputFolder.path(percentEncoded: false).hasPrefix(NSHomeDirectory()))
+    }
+
+    @Test(arguments: [("Best", QualityChoice.best), ("Worst", .worst), ("Audio only", .audioOnly), ("720p30", .named("720p30"))])
+    func qualityRoundTrip(_ stored: String, _ choice: QualityChoice) {
+        #expect(QualityChoice(storedValue: stored) == choice)
+        #expect(QualityChoice(storedValue: choice.label) == choice)
+    }
+}

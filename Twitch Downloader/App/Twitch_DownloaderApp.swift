@@ -9,9 +9,31 @@ import SwiftUI
 
 @main
 struct Twitch_DownloaderApp: App {
+    @State private var environment = AppEnvironment.make()
+
     var body: some Scene {
-        WindowGroup {
+        Window("Twitch Downloader", id: "main") {
             ContentView()
+                .environment(environment)
+                .defaultAppStorage(environment.defaults)
+        }
+        .defaultSize(width: 780, height: 900)
+        .commands {
+            CommandMenu("Downloads") {
+                Button("Cancel Current Download") { environment.queue.cancelCurrent() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(!environment.queue.isBusy)
+                Button("Clear Finished") { environment.queue.clearFinished() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(!environment.queue.hasFinishedJobs)
+            }
+        }
+
+        // ⌘, opens this automatically.
+        Settings {
+            SettingsView()
+                .environment(environment)
+                .defaultAppStorage(environment.defaults)
         }
     }
 }
