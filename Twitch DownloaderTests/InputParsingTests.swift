@@ -1,0 +1,256 @@
+import Foundation
+import Testing
+@testable import Twitch_Downloader
+
+@Suite("TwitchID")
+struct TwitchIDTests {
+
+    @Test(arguments: [
+        ("436785577", TwitchID.vod("436785577")),
+        ("  436785577 \n", .vod("436785577")),
+        ("https://www.twitch.tv/videos/436785577", .vod("436785577")),
+        ("twitch.tv/videos/436785577?t=1h2m3s", .vod("436785577")),
+        ("https://m.twitch.tv/videos/436785577", .vod("436785577")),
+        ("https://www.twitch.tv/xbox/v/436785577", .vod("436785577")),
+        ("BashfulHelpfulSalamanderPrimeMe", .clip("BashfulHelpfulSalamanderPrimeMe")),
+        ("https://clips.twitch.tv/BashfulHelpfulSalamanderPrimeMe", .clip("BashfulHelpfulSalamanderPrimeMe")),
+        ("https://www.twitch.tv/xbox/clip/BashfulHelpfulSalamanderPrimeMe?filter=clips", .clip("BashfulHelpfulSalamanderPrimeMe")),
+        ("https://clips.twitch.tv/embed?clip=BashfulHelpfulSalamanderPrimeMe&parent=x", .clip("BashfulHelpfulSalamanderPrimeMe")),
+        ("https://www.twitch.tv/chan/clip/SlugName-AbC123_xyz", .clip("SlugName-AbC123_xyz")),
+    ])
+    func parsesValidInput(_ input: String, _ expected: TwitchID) {
+        #expect(TwitchID.parse(input) == expected)
+    }
+
+    @Test(arguments: [
+        "",
+        "   ",
+        "not a url!!",
+        "https://youtube.com/watch?v=abc",
+        "https://www.twitch.tv/xbox",
+        "https://www.twitch.tv/videos/",
+        "https://www.twitch.tv/videos/abc",
+        "https://clips.twitch.tv/",
+        "ftp://twitch.tv/videos/1",
+        "ab",
+    ])
+    func rejectsBadInput(_ input: String) {
+        #expect(TwitchID.parse(input) == nil)
+    }
+}
+
+@Suite("TimeCode")
+struct TimeCodeTests {
+
+    @Test(arguments: [
+        ("90", 90.0), ("12.5", 12.5), ("0", 0),
+        ("1:30", 90), ("0:01:40", 100), ("1:02:03", 3723), ("10:00:00", 36000), ("1:02:03.5", 3723.5),
+        ("90s", 90), ("2m", 120), ("1h", 3600), ("1h2m3s", 3723), ("500ms", 0.5), (" 1m30s ", 90),
+    ])
+    func parses(_ text: String, _ seconds: Double) {
+        #expect(TimeCode.parse(text) == seconds)
+    }
+
+    @Test(arguments: ["", "abc", "-5", "1:60", "1:60:00", "1:2:3:4", ":30", "1:", "5x", "h", "1h2", "1.2.3"])
+    func rejects(_ text: String) {
+        #expect(TimeCode.parse(text) == nil)
+    }
+
+    @Test func formats() {
+        #expect(TimeCode.format(75) == "1:15")
+        #expect(TimeCode.format(3723) == "1:02:03")
+        #expect(TimeCode.format(7470) == "2:04:30")
+    }
+
+    @Test func cliArgument() {
+        #expect(TimeCode.cliArgument(60) == "60s")
+        #expect(TimeCode.cliArgument(0) == "0s")
+        #expect(TimeCode.cliArgument(12.5) == "12.5s")
+    }
+}
+
+@Suite("HexColor")
+struct HexColorTests {
+
+    @Test(arguments: ["#111111", "#C8FF0059", "#abcdef", " #FFFFFF "])
+    func valid(_ text: String) { #expect(HexColor.isValid(text)) }
+
+    @Test(arguments: ["111111", "#12345", "#1234567", "#GGGGGG", "", "#"])
+    func invalid(_ text: String) { #expect(!HexColor.isValid(text)) }
+
+    @Test func opaqueColorsOmitAlpha() {
+        #expect(HexColor.string(red: 17 / 255, green: 17 / 255, blue: 17 / 255) == "#111111")
+        #expect(HexColor.string(red: 1, green: 0, blue: 0, alpha: 1) == "#FF0000")
+    }
+
+    @Test func translucentColorsPutAlphaFirst() {
+        #expect(HexColor.string(red: 0, green: 1, blue: 0, alpha: 0.5) == "#8000FF00")
+    }
+
+    @Test func roundTrips() throws {
+        let rgba = try #require(HexColor.components("#80112233"))
+        #expect(HexColor.string(red: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha) == "#80112233")
+    }
+}
+
+@Suite("OutputPathResolver")
+struct OutputPathResolverTests {
+    let target = URL(fileURLWithPath: "/tmp/out/clip.mp4")
+
+    @Test func keepsFreePath() {
+        #expect(OutputPathResolver.resolve(target, policy: .rename, fileExists: { _ in false }) == target)
+    }
+
+    @Test func overwriteKeepsExistingPath() {
+        #expect(OutputPathResolver.resolve(target, policy: .overwrite, fileExists: { _ in true }) == target)
+    }
+
+    @Test func renameMatchesCLINaming() {
+        let taken: Set<String> = ["/tmp/out/clip.mp4", "/tmp/out/clip (1).mp4"]
+        let resolved = OutputPathResolver.resolve(target, policy: .rename) { taken.contains($0.path(percentEncoded: false)) }
+        #expect(resolved.path(percentEncoded: false) == "/tmp/out/clip (2).mp4")
+    }
+}
+
+@Suite("Form validation")
+struct ValidationTests {
+
+    // MARK: Clip
+
+    @Test func validClipForm() throws {
+        let form = ClipForm(input: "https://clips.twitch.tv/BashfulHelpfulSalamanderPrimeMe",
+                            outputPath: "/Users/me/Movies/clip.mp4", quality: .named("720p"))
+        let options = try #require(form.validate().value)
+        #expect(options == .clip(ClipDownloadOptions(clipSlug: "BashfulHelpfulSalamanderPrimeMe",
+                                                    outputURL: URL(fileURLWithPath: "/Users/me/Movies/clip.mp4"),
+                                                    quality: .named("720p"))))
+    }
+
+    @Test(arguments: [
+        ("", "Enter a clip URL or ID."),
+        ("not a url!!", "That isn't a valid Twitch clip URL or ID."),
+        ("https://www.twitch.tv/videos/436785577", "That's a VOD link. Use the VOD tab for VODs."),
+    ])
+    func badClipInput(_ input: String, _ message: String) {
+        let issues = ClipForm(input: input, outputPath: "/tmp/a.mp4").validate().issues
+        #expect(issues == [ValidationIssue(field: .input, message: message)])
+    }
+
+    @Test(arguments: [
+        ("", "Choose an output file."),
+        ("clip.mp4", "The output must be a full path."),
+        ("/tmp/clip.mov", "The output file must end in .mp4."),
+    ])
+    func badClipOutput(_ path: String, _ message: String) {
+        let issues = ClipForm(input: "SomeClipSlug", outputPath: path).validate().issues
+        #expect(issues == [ValidationIssue(field: .output, message: message)])
+    }
+
+    @Test func tildeOutputIsExpanded() throws {
+        let options = try #require(ClipForm(input: "SomeClipSlug", outputPath: "~/Movies/c.mp4").validate().value)
+        #expect(options.outputURL.path(percentEncoded: false).hasPrefix(NSHomeDirectory()))
+    }
+
+    // MARK: VOD + trim
+
+    @Test func validVODWithTrim() throws {
+        var form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4")
+        form.trimEnabled = true
+        form.trimStart = "1:00"
+        form.trimEnd = "0:01:15"
+        let options = try #require(form.validate(durationSeconds: 7470).value)
+        guard case .video(let video) = options else { Issue.record("not a video"); return }
+        #expect(video.trimStart == 60)
+        #expect(video.trimEnd == 75)
+    }
+
+    @Test func trimIgnoredWhenDisabled() throws {
+        let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4", trimEnabled: false,
+                             trimStart: "garbage", trimEnd: "")
+        guard case .video(let video) = try #require(form.validate().value) else { return }
+        #expect(video.trimStart == nil && video.trimEnd == nil)
+    }
+
+    @Test(arguments: [
+        ("2:00", "1:00", "End time must be after the start time."),
+        ("1:00", "1:00", "End time must be after the start time."),
+        ("abc", "", "Start time isn't valid. Use h:mm:ss, m:ss or seconds."),
+        ("", "1:99", "End time isn't valid. Use h:mm:ss, m:ss or seconds."),
+        ("", "", "Enter a start time, an end time, or both."),
+        ("3:00:00", "", "Start time is past the end of the video (2:04:30)."),
+        ("", "2:05:00", "End time is past the end of the video (2:04:30)."),
+    ])
+    func badTrim(_ start: String, _ end: String, _ message: String) {
+        let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4", trimEnabled: true,
+                             trimStart: start, trimEnd: end)
+        #expect(form.validate(durationSeconds: 7470).issues == [ValidationIssue(field: .trim, message: message)])
+    }
+
+    @Test func vodTabRejectsClipLinks() {
+        let issues = VideoForm(input: "https://clips.twitch.tv/SomeClipSlug", outputPath: "/tmp/v.mp4").validate().issues
+        #expect(issues.map(\.field) == [.input])
+    }
+
+    @Test func vodAllowsAudioOutput() {
+        #expect(VideoForm(input: "1", outputPath: "/tmp/v.m4a").validate().isValid)
+        #expect(!VideoForm(input: "1", outputPath: "/tmp/v.mkv").validate().isValid)
+    }
+
+    // MARK: Chat download
+
+    @Test func chatAcceptsVODsAndClips() {
+        #expect(ChatDownloadForm(input: "436785577", outputPath: "/tmp/c.json").validate().isValid)
+        #expect(ChatDownloadForm(input: "https://clips.twitch.tv/SomeClipSlug", outputPath: "/tmp/c.json").validate().isValid)
+    }
+
+    @Test func chatExtensionMustMatchFormat() {
+        let issues = ChatDownloadForm(input: "1", outputPath: "/tmp/c.json", format: .html).validate().issues
+        #expect(issues == [ValidationIssue(field: .output, message: "The output file must end in .html.")])
+    }
+
+    @Test func embedImagesDroppedForText() throws {
+        let form = ChatDownloadForm(input: "1", outputPath: "/tmp/c.txt", format: .txt, embedImages: true)
+        guard case .chatDownload(let chat) = try #require(form.validate().value) else { return }
+        #expect(chat.embedImages == false)
+    }
+
+    // MARK: Chat render
+
+    @Test func validRender() {
+        #expect(ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4").validate().isValid)
+        #expect(ChatRenderForm(inputPath: "/tmp/c.json.gz", outputPath: "/tmp/c.mp4").validate().isValid)
+    }
+
+    @Test(arguments: [
+        (ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4", width: 351), "Width and height must be even numbers (required by the H.264 encoder)."),
+        (ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4", height: 0), "Width and height must be greater than zero."),
+        (ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4", framerate: 0), "Framerate must be between 1 and 240."),
+        (ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4", fontSize: 500), "Font size must be between 1 and 200."),
+        (ChatRenderForm(inputPath: "/tmp/c.json", outputPath: "/tmp/c.mp4", backgroundColor: "red"), "Background color must be #RRGGBB or #AARRGGBB."),
+    ])
+    func badRenderSettings(_ form: ChatRenderForm, _ message: String) {
+        #expect(form.validate().issues == [ValidationIssue(field: .render, message: message)])
+    }
+
+    @Test func renderInputMustBeJSON() {
+        let issues = ChatRenderForm(inputPath: "/tmp/c.txt", outputPath: "/tmp/c.mp4").validate().issues
+        #expect(issues == [ValidationIssue(field: .input, message: "The chat file must be .json or .json.gz.")])
+    }
+
+    // MARK: Missing binaries
+
+    @Test func missingBinariesBlockJobs() {
+        let cliMissing = LocateResult.missing(.cli, searched: [URL(fileURLWithPath: "/nowhere/TwitchDownloaderCLI")])
+        let ffmpegMissing = LocateResult.missing(.ffmpeg, searched: [URL(fileURLWithPath: "/nowhere/ffmpeg")])
+        let found = LocateResult.found(URL(fileURLWithPath: "/bin/x"))
+
+        #expect(Validation.binaryIssues(cli: cliMissing, ffmpeg: found, needsFFmpeg: true).count == 1)
+        #expect(Validation.binaryIssues(cli: found, ffmpeg: ffmpegMissing, needsFFmpeg: true).count == 1)
+        #expect(Validation.binaryIssues(cli: found, ffmpeg: ffmpegMissing, needsFFmpeg: false).isEmpty)
+        #expect(Validation.binaryIssues(cli: found, ffmpeg: found, needsFFmpeg: true).isEmpty)
+
+        let message = Validation.binaryIssues(cli: cliMissing, ffmpeg: found, needsFFmpeg: true)[0].message
+        #expect(message.contains("TwitchDownloaderCLI not found"))
+        #expect(message.contains("/nowhere/TwitchDownloaderCLI"))
+    }
+}

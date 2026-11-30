@@ -1,0 +1,15 @@
+Unhandled exception. System.AggregateException: One or more errors occurred. (Object reference not set to an instance of an object.)
+ ---> System.NullReferenceException: Object reference not set to an instance of an object.
+   at TwitchDownloaderCore.TwitchHelper.GetShareClipRenderStatus(String clipId) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/TwitchHelper.cs:line 179
+   at TwitchDownloaderCore.ClipDownloader.GetClipInfo() in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/ClipDownloader.cs:line 110
+   at TwitchDownloaderCore.ClipDownloader.DownloadAsyncImpl(FileInfo outputFileInfo, FileStream outputFs, CancellationToken cancellationToken) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/ClipDownloader.cs:line 53
+   at TwitchDownloaderCore.ClipDownloader.DownloadAsync(CancellationToken cancellationToken) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/ClipDownloader.cs:line 37
+   at TwitchDownloaderCore.ClipDownloader.DownloadAsync(CancellationToken cancellationToken) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/ClipDownloader.cs:line 45
+   at TwitchDownloaderCore.ClipDownloader.DownloadAsync(CancellationToken cancellationToken) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/ClipDownloader.cs:line 45
+   --- End of inner exception stack trace ---
+   at System.Threading.Tasks.Task.ThrowIfExceptional(Boolean includeTaskCanceledExceptions)
+   at System.Threading.Tasks.Task.Wait(Int32 millisecondsTimeout, CancellationToken cancellationToken)
+   at System.Threading.Tasks.Task.Wait()
+   at TwitchDownloaderCLI.Modes.DownloadClip.Download(ClipDownloadArgs inputOptions) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Modes/DownloadClip.cs:line 25
+   at CommandLine.ParserResultExtensions.WithParsed[T](ParserResult`1 result, Action`1 action)
+   at TwitchDownloaderCLI.Program.Main(String[] args) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Program.cs:line 31

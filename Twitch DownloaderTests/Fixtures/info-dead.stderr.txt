@@ -1,0 +1,7 @@
+Unhandled exception. System.NullReferenceException: Object reference not set to an instance of an object.
+   at TwitchDownloaderCore.TwitchHelper.GetShareClipRenderStatus(String clipId) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCore/TwitchHelper.cs:line 179
+   at TwitchDownloaderCLI.Modes.InfoHandler.GetClipInfo(String clipId, Boolean canThrow, ITaskProgress progress) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Modes/InfoHandler.cs:line 237
+   at TwitchDownloaderCLI.Modes.InfoHandler.HandleClip(InfoArgs inputOptions, ITaskProgress progress) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Modes/InfoHandler.cs:line 212
+   at TwitchDownloaderCLI.Modes.InfoHandler.PrintInfo(InfoArgs inputOptions) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Modes/InfoHandler.cs:line 40
+   at CommandLine.ParserResultExtensions.WithParsed[T](ParserResult`1 result, Action`1 action)
+   at TwitchDownloaderCLI.Program.Main(String[] args) in /Users/runner/work/TwitchDownloader/TwitchDownloader/TwitchDownloaderCLI/Program.cs:line 31

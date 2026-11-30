@@ -1,0 +1,30 @@
+{"data":{"video":{"title":"E3 2019 Xbox Briefing - LIVE at 4pm ET / 1pm PT on 6/9/19","thumbnailURLs":["https://static-cdn.jtvnw.net/cf_vods/d2nvs31859zcd8/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/thumb/thumb3-320x180.jpg","https://static-cdn.jtvnw.net/cf_vods/d2nvs31859zcd8/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/thumb/thumb0-320x180.jpg","https://static-cdn.jtvnw.net/cf_vods/d2nvs31859zcd8/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/thumb/thumb1-320x180.jpg","https://static-cdn.jtvnw.net/cf_vods/d2nvs31859zcd8/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/thumb/thumb2-320x180.jpg"],"createdAt":"2019-06-09T19:35:18Z","lengthSeconds":7470,"owner":{"id":"29733529","displayName":"XBOX","login":"xbox"},"viewCount":40162,"game":{"id":"66082","displayName":"Games \u002B Demos","boxArtURL":"https://static-cdn.jtvnw.net/ttv-boxart/66082-{width}x{height}.jpg"},"description":null,"status":"RECORDED"}},"extensions":{"durationMilliseconds":26,"requestID":"01M8PFMZJ8EGRGA8ZSS3C447YJ"}}
+{"data":{"video":{"id":"436785577","moments":{"edges":[{"node":{"moments":null,"id":"","durationMilliseconds":7470000,"positionMilliseconds":0,"type":"GAME_CHANGE","description":"Games \u002B Demos","subDescription":"","thumbnailURL":null,"details":{"game":{"id":"66082","displayName":"Games \u002B Demos","boxArtURL":"https://static-cdn.jtvnw.net/ttv-boxart/66082-40x53.jpg"}},"video":null}}]}}},"extensions":{"durationMilliseconds":30,"requestID":"01M8PFN0Z562VNJ755H4X8R5BW"}}
+#EXTM3U
+#EXT-X-SESSION-DATA:DATA-ID="SUPPRESS",VALUE="false"
+#EXT-X-SESSION-DATA:DATA-ID="USER-IP",VALUE="203.0.113.1"
+#EXT-X-SESSION-DATA:DATA-ID="SERVING-ID",VALUE="947690214ea94f9aab972c452923d033"
+#EXT-X-SESSION-DATA:DATA-ID="CLUSTER",VALUE="cloudfront_vod"
+#EXT-X-SESSION-DATA:DATA-ID="ABS",VALUE="false"
+#EXT-X-SESSION-DATA:DATA-ID="USER-COUNTRY",VALUE="US"
+#EXT-X-SESSION-DATA:DATA-ID="MANIFEST-CLUSTER",VALUE="cloudfront_vod"
+#EXT-X-SESSION-DATA:DATA-ID="ORIGIN",VALUE="s3"
+#EXT-X-TWITCH-INFO:ORIGIN="s3",B="false",REGION="NA",USER-IP="203.0.113.1",SERVING-ID="947690214ea94f9aab972c452923d033",CLUSTER="cloudfront_vod",USER-COUNTRY="US",MANIFEST-CLUSTER="cloudfront_vod"
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="chunked",NAME="1080p",AUTOSELECT=NO,DEFAULT=NO
+#EXT-X-STREAM-INF:BANDWIDTH=6259310,CODECS="avc1.4D4028,mp4a.40.2",RESOLUTION=1920x1080,VIDEO="chunked",FRAME-RATE=29.991
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/chunked/index-dvr.m3u8
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="720p30",NAME="720p",AUTOSELECT=YES,DEFAULT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=2039978,CODECS="avc1.4D401F,mp4a.40.2",RESOLUTION=1280x720,VIDEO="720p30",FRAME-RATE=29.996
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/720p30/index-dvr.m3u8
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="480p30",NAME="480p",AUTOSELECT=YES,DEFAULT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=1224140,CODECS="avc1.4D401E,mp4a.40.2",RESOLUTION=852x480,VIDEO="480p30",FRAME-RATE=29.996
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/480p30/index-dvr.m3u8
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="audio_only",NAME="Audio Only",AUTOSELECT=NO,DEFAULT=NO
+#EXT-X-STREAM-INF:BANDWIDTH=134450,CODECS="mp4a.40.2",VIDEO="audio_only"
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/audio_only/index-dvr.m3u8
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="360p30",NAME="360p",AUTOSELECT=YES,DEFAULT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=698585,CODECS="avc1.4D401E,mp4a.40.2",RESOLUTION=640x360,VIDEO="360p30",FRAME-RATE=29.996
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/360p30/index-dvr.m3u8
+#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="160p30",NAME="160p",AUTOSELECT=YES,DEFAULT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=297981,CODECS="avc1.4D400C,mp4a.40.2",RESOLUTION=284x160,VIDEO="160p30",FRAME-RATE=29.996
+https://d2nvs31859zcd8.cloudfront.net/3953ba7b4599fc47dda8_xbox_34468764128_1222961929/160p30/index-dvr.m3u8

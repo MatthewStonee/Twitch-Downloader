@@ -70,9 +70,30 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 ## Testing
 - Swift Testing for unit tests; XCUITest for UI smoke tests (app launched with `-UITestMode`,
   which uses a stub runner/binaries and in-memory settings).
-- Progress-parser fixtures in `Twitch DownloaderTests/Fixtures/` are **real** CLI stdout captured
-  byte-for-byte (they contain `\r`). Re-capture them if the CLI is upgraded.
-- No test hits the network except the opt-in `IntegrationTests` (`TD_INTEGRATION=1`).
+- Progress-parser fixtures in `Twitch DownloaderTests/Fixtures/` are **real** CLI stdout/stderr captured
+  byte-for-byte (they contain `\r`). Re-capture with `Scripts/capture-fixtures.sh` after upgrading the CLI,
+  then update `Fixture.exitCodes`. `Scripts/sanitize_fixtures.py` scrubs the user's IP (`USER-IP`),
+  clip access-token signatures and local paths — never commit unscrubbed output.
+- Fixture sources: clip `BashfulHelpfulSalamanderPrimeMe` (XBOX "Breathtaking", 23 s, qualities
+  1080p/720p/480p/360p with frameRate 0) and VOD `436785577` (XBOX E3 2019 Briefing, 2:04:30).
+  `NurturingCalmHamburgerVoHiYo` (the README example) is deleted and makes the CLI crash (exit 134).
+- `FakeCommandRunner` (tests) replays scripted `CommandEvent`s; `Fixture.events(name)` turns a capture
+  into the exact event stream `ProcessCommandRunner` would produce.
+- `ProcessCommandRunnerTests` drive the real `Process` plumbing with `/bin/sh` (no network): line
+  splitting, stdin EOF, signal exit codes, child-process cleanup on cancel.
+- No test hits the network except the opt-in `IntegrationTests` (`TD_INTEGRATION=1`; `TD_CLI_PATH`
+  optionally overrides the CLI location).
+- `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.
+  `JobQueue.waitUntilIdle()` lets tests await the whole queue.
+
+## Process handling details
+- Exit codes are normalised shell-style: a signal death is `128 + signal` (CLI crash = SIGABRT = 134).
+- `ProcessCommandRunner` finishes its stream only after both pipes hit EOF and the process exits
+  (with a 2 s drain timeout in case a grandchild holds a pipe open).
+- Cancel = cancel the consuming `Task`; the runner sends SIGTERM to the CLI and all descendants
+  (found with `proc_listchildpids`), then SIGKILL after 3 s.
+- `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
+  previous log line, so the log panel shows one line per phase.
 
 ## Git
 - Commit after each milestone with a clear message. `bin/`, DerivedData, xcuserdata, .DS_Store are ignored.

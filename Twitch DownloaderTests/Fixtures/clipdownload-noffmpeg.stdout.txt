@@ -1,0 +1,1 @@
+[ERROR] - Unable to find FFmpeg, exiting. You can download FFmpeg automatically with the command "TwitchDownloaderCLI ffmpeg -d"

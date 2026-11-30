@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import Twitch_Downloader
+
+@Suite("CLIArgumentBuilder")
+struct CLIArgumentBuilderTests {
+    let ffmpeg = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+    let movies = URL(fileURLWithPath: "/Users/me/Movies")
+
+    // MARK: Clip
+
+    @Test func clipWithDefaults() {
+        let options = ClipDownloadOptions(clipSlug: "BashfulHelpfulSalamanderPrimeMe",
+                                          outputURL: movies.appending(path: "clip.mp4"))
+        #expect(CLIArgumentBuilder.clipDownload(options, ffmpegURL: ffmpeg, collision: .rename) == [
+            "clipdownload", "--id", "BashfulHelpfulSalamanderPrimeMe",
+            "--output", "/Users/me/Movies/clip.mp4",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
+    @Test func clipWithQualityAndOverwrite() {
+        let options = ClipDownloadOptions(clipSlug: "Slug", outputURL: movies.appending(path: "a.mp4"),
+                                          quality: .named("720p"))
+        #expect(CLIArgumentBuilder.clipDownload(options, ffmpegURL: ffmpeg, collision: .overwrite) == [
+            "clipdownload", "--id", "Slug", "--output", "/Users/me/Movies/a.mp4",
+            "--quality", "720p",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Overwrite", "--banner=false",
+        ])
+    }
+
+    @Test func pathsWithSpacesStayOneArgument() {
+        let options = ClipDownloadOptions(clipSlug: "Slug",
+                                          outputURL: URL(fileURLWithPath: "/Users/me/My Clips/clip (1).mp4"))
+        let args = CLIArgumentBuilder.clipDownload(options, ffmpegURL: nil, collision: .rename)
+        #expect(args.contains("/Users/me/My Clips/clip (1).mp4"))
+        #expect(!args.contains("--ffmpeg-path"))
+    }
+
+    // MARK: VOD
+
+    @Test func vodWithDefaults() {
+        let options = VideoDownloadOptions(videoID: "436785577", outputURL: movies.appending(path: "vod.mp4"))
+        #expect(CLIArgumentBuilder.videoDownload(options, ffmpegURL: ffmpeg, collision: .rename) == [
+            "videodownload", "--id", "436785577", "--output", "/Users/me/Movies/vod.mp4",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
+    @Test func vodWithQualityAndTrim() {
+        let options = VideoDownloadOptions(videoID: "436785577", outputURL: movies.appending(path: "vod.mp4"),
+                                           quality: .named("1080p30"), trimStart: 60, trimEnd: 3723.5)
+        #expect(CLIArgumentBuilder.videoDownload(options, ffmpegURL: ffmpeg, collision: .rename) == [
+            "videodownload", "--id", "436785577", "--output", "/Users/me/Movies/vod.mp4",
+            "--quality", "1080p30",
+            "--beginning", "60s", "--ending", "3723.5s",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
+    @Test func vodWithOnlyEndTrimAndKeywordQualities() {
+        var options = VideoDownloadOptions(videoID: "1", outputURL: movies.appending(path: "a.m4a"),
+                                           quality: .audioOnly, trimEnd: 90)
+        var args = CLIArgumentBuilder.videoDownload(options, ffmpegURL: ffmpeg, collision: .rename)
+        #expect(args.contains(["--quality", "audio"]))
+        #expect(args.contains(["--ending", "90s"]))
+        #expect(!args.contains("--beginning"))
+
+        options.quality = .worst
+        args = CLIArgumentBuilder.videoDownload(options, ffmpegURL: ffmpeg, collision: .rename)
+        #expect(args.contains(["--quality", "worst"]))
+    }
+
+    // MARK: Chat download
+
+    @Test func chatDownloadJSONWithEmbeds() {
+        let options = ChatDownloadOptions(id: "436785577", outputURL: movies.appending(path: "chat.json"),
+                                          embedImages: true)
+        #expect(CLIArgumentBuilder.chatDownload(options, collision: .rename) == [
+            "chatdownload", "--id", "436785577", "--output", "/Users/me/Movies/chat.json",
+            "--embed-images",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
+    @Test func chatDownloadTextWithTrimHasNoFFmpeg() {
+        let options = ChatDownloadOptions(id: "Slug", outputURL: movies.appending(path: "chat.txt"),
+                                          trimStart: 0, trimEnd: 120)
+        let args = CLIArgumentBuilder.arguments(for: .chatDownload(options), ffmpegURL: ffmpeg, collision: .overwrite)
+        #expect(args == [
+            "chatdownload", "--id", "Slug", "--output", "/Users/me/Movies/chat.txt",
+            "--beginning", "0s", "--ending", "120s",
+            "--collision", "Overwrite", "--banner=false",
+        ])
+    }
+
+    // MARK: Chat render
+
+    @Test func chatRenderUsesLongFormDimensions() {
+        let options = ChatRenderOptions(inputURL: movies.appending(path: "chat.json"),
+                                        outputURL: movies.appending(path: "chat.mp4"),
+                                        width: 720, height: 1440, framerate: 60, fontSize: 24,
+                                        backgroundColor: "#80112233")
+        #expect(CLIArgumentBuilder.chatRender(options, ffmpegURL: ffmpeg, collision: .rename) == [
+            "chatrender", "--input", "/Users/me/Movies/chat.json", "--output", "/Users/me/Movies/chat.mp4",
+            "--chat-width", "720", "--chat-height", "1440",
+            "--framerate", "60", "--font-size", "24",
+            "--background-color", "#80112233",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+        // `-h` means --chat-height in chatrender; never emit short flags.
+        #expect(!CLIArgumentBuilder.chatRender(options, ffmpegURL: ffmpeg, collision: .rename).contains("-h"))
+    }
+
+    // MARK: Info + dispatch
+
+    @Test func infoArguments() {
+        #expect(CLIArgumentBuilder.info(id: "436785577") == [
+            "info", "--id", "436785577", "--format", "Raw", "--banner=false", "--log-level", "Error",
+        ])
+    }
+
+    @Test func everyVerbAlwaysSetsCollisionAndBanner() {
+        let out = movies.appending(path: "x.mp4")
+        let all: [JobOptions] = [
+            .clip(.init(clipSlug: "S", outputURL: out)),
+            .video(.init(videoID: "1", outputURL: out)),
+            .chatDownload(.init(id: "1", outputURL: movies.appending(path: "c.json"))),
+            .chatRender(.init(inputURL: movies.appending(path: "c.json"), outputURL: out)),
+        ]
+        for options in all {
+            let args = CLIArgumentBuilder.arguments(for: options, ffmpegURL: ffmpeg, collision: .rename)
+            #expect(args.suffix(3) == ["--collision", "Rename", "--banner=false"])
+        }
+    }
+}

@@ -1,0 +1,1 @@
+[INFO] - The file '/tmp/td-fixtures/clip.mp4' already exists, exiting.

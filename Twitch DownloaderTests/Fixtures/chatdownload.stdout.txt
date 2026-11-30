@@ -1,0 +1,8 @@
+[STATUS] - Downloading 0%[STATUS] - Downloading 25%[STATUS] - Downloading 50%[STATUS] - Downloading 75%[STATUS] - Downloading 93%[STATUS] - Downloading 100%
+[STATUS] - Downloading Embed Images 0%
+[INFO] - Loaded 2 BetterTTV emotes from cache/download - 0 cached, 2 newly downloaded.
+[INFO] - Loaded 1 7TV emotes from cache/download - 0 cached, 1 newly downloaded.
+[STATUS] - Downloading Embed Images 25%[STATUS] - Downloading Embed Images 50%[STATUS] - Downloading Embed Images 75%[STATUS] - Downloading Embed Images 100%
+[STATUS] - Embedding Images 0%          [STATUS] - Embedding Images 3%[STATUS] - Embedding Images 7%[STATUS] - Embedding Images 11%[STATUS] - Embedding Images 14%[STATUS] - Embedding Images 18%[STATUS] - Embedding Images 22%[STATUS] - Embedding Images 25%[STATUS] - Embedding Images 29%[STATUS] - Embedding Images 33%[STATUS] - Embedding Images 37%[STATUS] - Embedding Images 40%[STATUS] - Embedding Images 44%[STATUS] - Embedding Images 48%[STATUS] - Embedding Images 51%[STATUS] - Embedding Images 55%[STATUS] - Embedding Images 59%[STATUS] - Embedding Images 62%[STATUS] - Embedding Images 66%[STATUS] - Embedding Images 70%[STATUS] - Embedding Images 74%[STATUS] - Embedding Images 77%[STATUS] - Embedding Images 81%[STATUS] - Embedding Images 85%[STATUS] - Embedding Images 88%[STATUS] - Embedding Images 92%[STATUS] - Embedding Images 96%[STATUS] - Embedding Images 100%
+[STATUS] - Backfilling Commenter Info 0%[STATUS] - Backfilling Commenter Info 74%[STATUS] - Backfilling Commenter Info 100%
+[STATUS] - Writing Output File
