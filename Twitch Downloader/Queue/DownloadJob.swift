@@ -36,6 +36,8 @@ final class DownloadJob: Identifiable {
     private(set) var statusText = "Queued"
     private(set) var log: [LogLine] = []
     private(set) var exitCode: Int32?
+    /// The exact command that ran, shell-quoted (for "Copy Command").
+    private(set) var commandLine: String?
     @ObservationIgnored var cancelRequested = false
 
     @ObservationIgnored private var lastError: String?
@@ -106,6 +108,7 @@ final class DownloadJob: Identifiable {
     }
 
     func recordCommand(_ request: CommandRequest) {
+        commandLine = request.displayString
         appendLog("$ " + request.displayString, isError: false)
     }
 

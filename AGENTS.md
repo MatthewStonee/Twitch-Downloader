@@ -62,9 +62,17 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   silent fallback to best.
 
 ## Decisions
+- Tabs (Windows-app order): VOD, Clip, Chat, Render. Settings window (⌘,): CLI path, ffmpeg path,
+  default folder, default quality, collision policy. Downloads menu: Cancel Current Download (⌘.),
+  Clear Finished (⇧⌘K). Job rows have a context menu (Show in Finder, Copy Command, Cancel/Remove).
 - Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
-- Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start.
+  Clip qualities are heights only (`1080p`); a default like `1080p60` selects the clip's `1080p`
+  by prefix after Get Info. Audio only on the VOD tab saves `.m4a`.
+- Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start
+  and also follows the CLI's `'<old>' will be renamed to '<new>'` message.
 - `--banner=false` is always passed.
+- Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
+  `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
 - Out of scope for v1: Twitch login/OAuth, download history, auto-updates, bundling binaries.
 
 ## Testing
@@ -84,7 +92,12 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - No test hits the network except the opt-in `IntegrationTests` (`TD_INTEGRATION=1`; `TD_CLI_PATH`
   optionally overrides the CLI location).
 - `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.
-  `JobQueue.waitUntilIdle()` lets tests await the whole queue.
+  `JobQueue.waitUntilIdle()` lets tests await the whole queue; `FakeFileSystem` checks cleanup.
+- UI tests: in UI-test mode `ContentView` never reads `@SceneStorage` (every test starts on VOD).
+  Don't launch with `-ApplePersistenceIgnoreState YES`: the SwiftUI `Window` scene then never opens.
+  XCUITest sees SwiftUI's macOS tab buttons as `.tab` elements (`app.tabs["Clip"]`).
+- If UI tests fail with "Timed out while enabling automation mode", something else (e.g. another
+  automation session) is holding the app; free it and rerun.
 
 ## Process handling details
 - Exit codes are normalised shell-style: a signal death is `128 + signal` (CLI crash = SIGABRT = 134).
@@ -99,8 +112,16 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     the job ends (any outcome). Other verbs keep the CLI's shared cache (emotes/badges are reused).
   - On cancel, the output file is deleted **only if it didn't exist when the job started**
     (never touches a pre-existing file). Failed jobs keep their output for inspection.
+  - Quitting: macOS does not kill child processes when an app exits. `AppDelegate` asks for
+    confirmation while a job runs, then `JobQueue.cancelAllForTermination()` sends SIGTERM and
+    deletes the running job's segment cache and partial output **synchronously** (the async
+    post-cancel cleanup never runs during termination).
+  - At launch, `AppEnvironment.live()` deletes `$TMPDIR/TwitchDownloaderJobs` (the queue is
+    in-memory, so anything there is from a crash or force quit). Note the unit-test host is the
+    app itself, so this sweep also runs during `xcodebuild test`.
 - Verified on the real CLI: cancelling during `Finalizing Video [4/4]` (ffmpeg running) and
-  during `Downloading [2/4]` leaves no CLI/ffmpeg processes, no partial file and no segment cache.
+  during `Downloading [2/4]`, and quitting mid-download, leave no CLI/ffmpeg processes, no
+  partial file and no segment cache.
 
 ## App structure & manual testing
 - `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.

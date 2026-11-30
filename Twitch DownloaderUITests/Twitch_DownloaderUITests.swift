@@ -170,4 +170,32 @@ final class Twitch_DownloaderUITests: XCTestCase {
         app.textFields["render.height"].click()
         XCTAssertTrue(render.isEnabled)
     }
+
+    @MainActor
+    func testSettingsWindowOpensWithCommandComma() throws {
+        let app = launchApp()
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: .command)
+
+        XCTAssertTrue(element("settings.cliPath", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("settings.ffmpegPath", in: app).exists)
+        XCTAssertTrue(element("settings.outputFolder", in: app).exists)
+        XCTAssertTrue(element("settings.defaultQuality", in: app).exists)
+        XCTAssertTrue(element("settings.collision", in: app).exists)
+    }
+
+    @MainActor
+    func testCancelFromTheDownloadsMenu() throws {
+        let app = launchApp()
+        selectTab("Clip", in: app)
+        let input = app.textFields["clip.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "BashfulHelpfulSalamanderPrimeMe")
+        app.buttons["clip.download"].click()
+        XCTAssertTrue(app.buttons["job.cancel"].waitForExistence(timeout: 5))
+
+        app.typeKey(".", modifierFlags: .command) // Downloads › Cancel Current Download
+        XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["job.showInFinder"].exists)
+    }
 }

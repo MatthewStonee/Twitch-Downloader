@@ -38,7 +38,11 @@ struct ClipDownloadView: View {
             }
         }
         .onAppear {
-            form.quality = QualityChoice(storedValue: defaultQuality)
+            // Clips only offer heights ("720p"); a named default is matched after Get Info.
+            switch QualityChoice(storedValue: defaultQuality) {
+            case .worst: form.quality = .worst
+            default: form.quality = .best
+            }
             refreshOutputPath()
         }
         .onChange(of: form.input) {
@@ -79,9 +83,10 @@ struct ClipDownloadView: View {
     private func getInfo() {
         guard let clipID else { return }
         loader.load(.clip(clipID), environment: environment) { info in
+            // "1080p60" as the default picks the clip's "1080p".
             if case .named(let name) = QualityChoice(storedValue: defaultQuality),
-               info.qualities.contains(where: { $0.name == name }) {
-                form.quality = .named(name)
+               let match = info.qualities.first(where: { name.hasPrefix($0.name) }) {
+                form.quality = match.choice
             }
             refreshOutputPath()
         }

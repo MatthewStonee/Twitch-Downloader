@@ -165,6 +165,30 @@ struct JobQueueTests {
         #expect(runner.requests.count == 1)
     }
 
+    @Test func cancelAllStopsRunningAndQueuedJobs() async {
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 1% [2/4]")]))
+        let queue = makeQueue(runner)
+        let running = queue.enqueue(clip("a.mp4"), title: "a")
+        let waiting = queue.enqueue(clip("b.mp4"), title: "b")
+        #expect(await eventually { running.progress == 0.01 })
+
+        queue.cancelAll()
+        // The runner's termination handler fires synchronously, which is what quitting relies on.
+        #expect(runner.cancellations == 1)
+        await queue.waitUntilIdle()
+
+        #expect(running.status == .cancelled)
+        #expect(waiting.status == .cancelled)
+        #expect(runner.requests.count == 1)
+    }
+
+    @Test func jobRemembersItsCommandLine() async {
+        let queue = makeQueue(FakeCommandRunner(.events([.exited(0)])))
+        let job = queue.enqueue(clip(), title: "x")
+        await queue.waitUntilIdle()
+        #expect(job.commandLine?.hasPrefix("/fake/TwitchDownloaderCLI clipdownload --id BashfulHelpfulSalamanderPrimeMe") == true)
+    }
+
     @Test func cancellingAFinishedJobDoesNothing() async {
         let queue = makeQueue(FakeCommandRunner(.events([.exited(0)])))
         let job = queue.enqueue(clip(), title: "x")
@@ -312,6 +336,22 @@ struct JobQueueTests {
 
         #expect(job.status == .cancelled)
         #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+    }
+
+    @Test func terminationCleansUpSynchronously() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 3% [2/4]")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.progress == 0.03 })
+        fs.add("/tmp/out/vod.mp4")
+
+        queue.cancelAllForTermination()
+        // No awaiting: the app is about to exit, so cleanup must already have happened.
+        #expect(runner.cancellations == 1)
+        #expect(fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
+        await queue.waitUntilIdle()
     }
 
     @Test func failedJobsKeepTheirOutput() async throws {

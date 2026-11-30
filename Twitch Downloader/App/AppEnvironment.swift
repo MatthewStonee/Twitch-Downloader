@@ -28,7 +28,19 @@ final class AppEnvironment {
     }
 
     static func live() -> AppEnvironment {
-        AppEnvironment(defaults: .standard, runner: ProcessCommandRunner(), locator: .live, isUITesting: false)
+        removeStaleJobFolders()
+        return AppEnvironment(defaults: .standard, runner: ProcessCommandRunner(), locator: .live, isUITesting: false)
+    }
+
+    /// Per-job VOD segment caches live here; see `JobContext.jobTempRoot`.
+    nonisolated static var jobTempRoot: URL {
+        FileManager.default.temporaryDirectory.appending(path: "TwitchDownloaderJobs", directoryHint: .isDirectory)
+    }
+
+    /// The queue is in-memory, so anything left here at launch belongs to a previous run
+    /// (crash or force quit) and can go.
+    private static func removeStaleJobFolders() {
+        try? FileManager.default.removeItem(at: jobTempRoot)
     }
 
     static func uiTesting() -> AppEnvironment {
@@ -64,8 +76,7 @@ final class AppEnvironment {
             guard let url = ffmpeg.url else { throw JobSetupError(message: ffmpeg.problem ?? "ffmpeg not found.") }
             ffmpegURL = url
         }
-        let temp = FileManager.default.temporaryDirectory
         return JobContext(cliURL: cliURL, ffmpegURL: ffmpegURL, collision: settings.collisionPolicy,
-                          workingDirectory: temp, jobTempRoot: temp.appending(path: "TwitchDownloaderJobs"))
+                          workingDirectory: FileManager.default.temporaryDirectory, jobTempRoot: jobTempRoot)
     }
 }

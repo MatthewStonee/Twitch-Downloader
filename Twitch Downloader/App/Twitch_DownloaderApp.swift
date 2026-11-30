@@ -9,6 +9,7 @@ import SwiftUI
 
 @main
 struct Twitch_DownloaderApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var environment = AppEnvironment.make()
 
     var body: some Scene {
@@ -16,6 +17,7 @@ struct Twitch_DownloaderApp: App {
             ContentView()
                 .environment(environment)
                 .defaultAppStorage(environment.defaults)
+                .onAppear { appDelegate.environment = environment }
         }
         .defaultSize(width: 780, height: 900)
         .commands {

@@ -23,6 +23,9 @@ final class JobQueue {
     private(set) var currentJob: DownloadJob?
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
+    /// What the running job would clean up after a cancel; used when the app quits, because
+    /// the async cleanup after the cancel never gets to run then.
+    @ObservationIgnored private var activeCleanup: (job: DownloadJob, outputExisted: Bool, temp: URL?)?
     @ObservationIgnored private let runner: any CommandRunner
     @ObservationIgnored private let makeContext: (JobOptions) throws -> JobContext
     @ObservationIgnored private let fileExists: (URL) -> Bool
@@ -73,6 +76,23 @@ final class JobQueue {
 
     func cancelCurrent() {
         if let currentJob { cancel(currentJob) }
+    }
+
+    /// Cancels every queued job and the running one.
+    func cancelAll() {
+        for job in jobs where job.status == .queued { job.markCancelled() }
+        cancelCurrent()
+    }
+
+    /// For app termination: cancels everything (the running CLI gets SIGTERM synchronously
+    /// through the stream's termination handler) and immediately deletes the running job's
+    /// segment cache and partial output, since the process is about to exit.
+    func cancelAllForTermination() {
+        let cleanup = activeCleanup
+        cancelAll()
+        guard let cleanup else { return }
+        if let temp = cleanup.temp { try? removeItem(temp) }
+        if !cleanup.outputExisted, fileExists(cleanup.job.outputURL) { try? removeItem(cleanup.job.outputURL) }
     }
 
     func remove(_ job: DownloadJob) {
@@ -134,7 +154,9 @@ final class JobQueue {
             let dir = root.appending(path: job.id.uuidString, directoryHint: .isDirectory)
             if (try? prepareDirectory(dir)) != nil { jobTemp = dir }
         }
+        activeCleanup = (job, outputExisted, jobTemp)
         defer {
+            activeCleanup = nil
             if let jobTemp { try? removeItem(jobTemp) }
         }
 

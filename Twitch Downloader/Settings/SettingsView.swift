@@ -6,6 +6,12 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
     @AppStorage(SettingsKey.ffmpegPath) private var ffmpegPath = ""
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
+    @AppStorage(SettingsKey.defaultQuality) private var defaultQuality = QualityChoice.best.label
+    @AppStorage(SettingsKey.collisionPolicy) private var collisionPolicy = CollisionPolicy.rename
+
+    /// Common Twitch renditions. Clips use the matching height (e.g. 1080p) when available.
+    static let qualityPresets = ["Best", "1080p60", "1080p30", "720p60", "720p30", "480p30", "360p30", "160p30",
+                                 "Audio only", "Worst"]
 
     var body: some View {
         Form {
@@ -21,7 +27,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Downloads") {
+            Section {
                 LabeledContent("Default folder") {
                     HStack {
                         TextField("Default folder", text: $outputFolder)
@@ -31,6 +37,20 @@ struct SettingsView: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
+                Picker("Default quality", selection: $defaultQuality) {
+                    ForEach(Self.qualityPresets, id: \.self) { Text($0).tag($0) }
+                }
+                .accessibilityIdentifier("settings.defaultQuality")
+                Picker("If the file exists", selection: $collisionPolicy) {
+                    Text("Keep both (add a number)").tag(CollisionPolicy.rename)
+                    Text("Replace it").tag(CollisionPolicy.overwrite)
+                }
+                .accessibilityIdentifier("settings.collision")
+            } header: {
+                Text("Downloads")
+            } footer: {
+                Text("“Keep both” saves as “name (1).mp4” instead of replacing an existing file.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

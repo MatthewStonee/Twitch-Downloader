@@ -99,6 +99,23 @@ struct JobRow: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("job.\(job.title)")
+        .contextMenu {
+            if job.status == .done {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.outputURL]) }
+            }
+            if let command = job.commandLine {
+                Button("Copy Command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                }
+            }
+            Divider()
+            if job.status.isFinished {
+                Button("Remove", action: remove)
+            } else {
+                Button("Cancel", action: cancel)
+            }
+        }
     }
 
     private var isFailed: Bool {
