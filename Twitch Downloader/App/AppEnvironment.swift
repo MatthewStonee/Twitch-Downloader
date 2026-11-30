@@ -110,6 +110,7 @@ final class AppEnvironment {
             ffmpegURL = url
         }
         return JobContext(cliURL: cliURL, ffmpegURL: ffmpegURL, collision: settings.collisionPolicy,
-                          workingDirectory: FileManager.default.temporaryDirectory, jobTempRoot: jobTempRoot)
+                          workingDirectory: FileManager.default.temporaryDirectory, jobTempRoot: jobTempRoot,
+                          downloadThreads: settings.downloadThreads)
     }
 }

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
     @AppStorage(SettingsKey.defaultQuality) private var defaultQuality = QualityChoice.best.label
     @AppStorage(SettingsKey.collisionPolicy) private var collisionPolicy = CollisionPolicy.rename
+    @AppStorage(SettingsKey.downloadThreads) private var downloadThreads = AppSettings.defaultDownloadThreads
 
     /// Common Twitch renditions. Clips use the matching height (e.g. 1080p) when available.
     static let qualityPresets = ["Best", "1080p60", "1080p30", "720p60", "720p30", "480p30", "360p30", "160p30",
@@ -46,10 +47,16 @@ struct SettingsView: View {
                     Text("Replace it").tag(CollisionPolicy.overwrite)
                 }
                 .accessibilityIdentifier("settings.collision")
+                LabeledContent("Download threads") {
+                    Stepper(value: $downloadThreads, in: AppSettings.downloadThreadRange) {
+                        Text("\(downloadThreads)").monospacedDigit()
+                    }
+                    .accessibilityIdentifier("settings.downloadThreads")
+                }
             } header: {
                 Text("Downloads")
             } footer: {
-                Text("“Keep both” saves as “name (1).mp4” instead of replacing an existing file.")
+                Text("“Keep both” saves as “name (1).mp4” instead of replacing an existing file. Threads apply to VOD and chat downloads: more can be faster, but very high values may get rate-limited by Twitch.")
                     .foregroundStyle(.secondary)
             }
         }

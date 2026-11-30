@@ -327,6 +327,7 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(element("settings.outputFolder", in: app).exists)
         XCTAssertTrue(element("settings.defaultQuality", in: app).exists)
         XCTAssertTrue(element("settings.collision", in: app).exists)
+        XCTAssertTrue(element("settings.downloadThreads", in: app).exists)
         app.typeKey("w", modifierFlags: .command)
     }
 

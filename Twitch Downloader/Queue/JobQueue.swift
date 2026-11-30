@@ -9,6 +9,8 @@ nonisolated struct JobContext: Sendable {
     var workingDirectory: URL?
     /// Parent folder for per-job VOD segment caches (`--temp-path`). nil leaves the CLI's default.
     var jobTempRoot: URL?
+    /// `--threads` for VOD and chat downloads. nil leaves the CLI's default (4).
+    var downloadThreads: Int?
 }
 
 nonisolated struct JobSetupError: LocalizedError {
@@ -171,7 +173,8 @@ final class JobQueue {
                 for: job.options.withOutputURL(output),
                 ffmpegURL: job.options.needsFFmpeg ? context.ffmpegURL : nil,
                 collision: context.collision,
-                tempDirectory: jobTemp
+                tempDirectory: jobTemp,
+                threads: context.downloadThreads
             ),
             workingDirectory: context.workingDirectory
         )

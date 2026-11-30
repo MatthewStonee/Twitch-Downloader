@@ -351,6 +351,14 @@ struct AppSettingsTests {
         #expect(settings.collisionPolicy == .rename)
         #expect(settings.defaultQuality == .best)
         #expect(settings.outputFolder.lastPathComponent == "Downloads")
+        #expect(settings.downloadThreads == 4, "the CLI's own default")
+    }
+
+    @Test(arguments: [(8, 8), (1, 1), (16, 16), (0, 4), (-3, 1), (99, 16)])
+    func downloadThreadsStayInRange(_ stored: Int, _ expected: Int) {
+        let defaults = fresh()
+        defaults.set(stored, forKey: SettingsKey.downloadThreads)
+        #expect(AppSettings(defaults: defaults).downloadThreads == expected)
     }
 
     @Test func storedValues() {

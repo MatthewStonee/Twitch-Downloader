@@ -49,6 +49,25 @@ struct JobQueueTests {
         #expect(texts.last == "[STATUS] - Encoding Clip Metadata 100%")
     }
 
+    @Test func downloadThreadsReachVODsButNotClips() async throws {
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events([.exited(0)]))
+        let queue = JobQueue(
+            runner: runner,
+            makeContext: { [cli, ffmpeg] _ in
+                JobContext(cliURL: cli, ffmpegURL: ffmpeg, collision: .rename, downloadThreads: 8)
+            },
+            fileExists: { _ in false },
+            prepareDirectory: { _ in }
+        )
+        let vod = queue.enqueue(.video(VideoDownloadOptions(videoID: "1", outputURL: URL(fileURLWithPath: "/tmp/v.mp4"))),
+                                title: "VOD")
+        let clipJob = queue.enqueue(clip(), title: "Clip")
+        await queue.waitUntilIdle()
+
+        #expect(vod.commandLine?.contains("--threads 8") == true, "\(vod.commandLine ?? "")")
+        #expect(clipJob.commandLine?.contains("--threads") == false, "\(clipJob.commandLine ?? "")")
+    }
+
     @Test func progressAndStatusUpdateWhileRunning() async throws {
         let runner = FakeCommandRunner(.hangAfter([
             .stdout("[STATUS] - Fetching Video Info [1/4]"),

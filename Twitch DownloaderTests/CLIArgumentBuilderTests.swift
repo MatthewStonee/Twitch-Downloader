@@ -87,6 +87,33 @@ struct CLIArgumentBuilderTests {
         ])
     }
 
+    @Test func vodThreadsFollowTrim() {
+        let options = VideoDownloadOptions(videoID: "1", outputURL: movies.appending(path: "v.mp4"), trimStart: 30)
+        let temp = URL(fileURLWithPath: "/tmp/jobs/ABC", isDirectory: true)
+        #expect(CLIArgumentBuilder.arguments(for: .video(options), ffmpegURL: ffmpeg, collision: .rename,
+                                             tempDirectory: temp, threads: 8) == [
+            "videodownload", "--id", "1", "--output", "/Users/me/Movies/v.mp4",
+            "--beginning", "30s",
+            "--threads", "8",
+            "--temp-path", "/tmp/jobs/ABC/",
+            "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
+            "--collision", "Rename", "--banner=false",
+        ])
+    }
+
+    /// clipdownload has no --threads (v1.56.5), and chatrender isn't a download.
+    @Test func clipsAndRendersNeverGetThreads() {
+        let out = movies.appending(path: "x.mp4")
+        let others: [JobOptions] = [
+            .clip(.init(clipSlug: "S", outputURL: out)),
+            .chatRender(.init(inputURL: movies.appending(path: "c.json"), outputURL: out)),
+        ]
+        for options in others {
+            #expect(!CLIArgumentBuilder.arguments(for: options, ffmpegURL: ffmpeg, collision: .rename, threads: 8)
+                .contains("--threads"))
+        }
+    }
+
     // MARK: Chat download
 
     @Test func chatDownloadJSONWithEmbeds() {
@@ -107,6 +134,16 @@ struct CLIArgumentBuilderTests {
             "chatdownload", "--id", "Slug", "--output", "/Users/me/Movies/chat.txt",
             "--beginning", "0s", "--ending", "120s",
             "--collision", "Overwrite", "--banner=false",
+        ])
+    }
+
+    @Test func chatDownloadThreads() {
+        let options = ChatDownloadOptions(id: "1", outputURL: movies.appending(path: "c.json"), embedImages: true)
+        #expect(CLIArgumentBuilder.arguments(for: .chatDownload(options), ffmpegURL: nil, collision: .rename,
+                                             threads: 8) == [
+            "chatdownload", "--id", "1", "--output", "/Users/me/Movies/c.json",
+            "--threads", "8", "--embed-images",
+            "--collision", "Rename", "--banner=false",
         ])
     }
 

@@ -60,11 +60,13 @@ struct IntegrationTests {
                              makeContext: { options in JobContext(cliURL: cli, ffmpegURL: options.needsFFmpeg ? ffmpeg : nil,
                                                                   collision: .rename,
                                                                   workingDirectory: FileManager.default.temporaryDirectory,
-                                                                  jobTempRoot: tempRoot) })
+                                                                  jobTempRoot: tempRoot, downloadThreads: 8) })
         let jobs = options.map { queue.enqueue($0, title: $0.kindName) }
         await queue.waitUntilIdle()
 
         let (chat, video) = (jobs[0], jobs[1])
+        #expect(chat.commandLine?.contains("--threads 8") == true)
+        #expect(video.commandLine?.contains("--threads 8") == true)
         #expect(chat.status == .done, "chat log:\n\(chat.logText)")
         #expect(video.status == .done, "video log:\n\(video.logText)")
         #expect(chat.outputURL.lastPathComponent == "E3 2019 - Chat.json")

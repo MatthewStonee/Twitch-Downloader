@@ -65,7 +65,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 
 ## Decisions
 - Tabs (Windows-app order): VOD, Clip, Chat, Render. Settings window (⌘,): CLI path, ffmpeg path,
-  default folder, default quality, collision policy. Downloads menu: Cancel Current Download (⌘.),
+  default folder, default quality, collision policy, download threads. Downloads menu: Cancel Current Download (⌘.),
   Clear Finished (⇧⌘K). Job rows have a context menu (Show in Finder, Copy Command, Cancel/Remove).
 - Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
   Clip qualities are heights only (`1080p`); a default like `1080p60` selects the clip's `1080p`
@@ -73,6 +73,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start
   and also follows the CLI's `'<old>' will be renamed to '<new>'` message.
 - `--banner=false` is always passed.
+- Download threads setting (1–16, default 4 = the CLI default; the Windows GUI allows 1–20): read at
+  job start into `JobContext.downloadThreads` and passed as `--threads` to `videodownload` and
+  `chatdownload` only (`clipdownload` has no such flag). Not stored in `JobOptions`, so history is
+  unchanged and Download Again uses the current setting.
 - VOD tab "Include chat" switch (next to Trim; choice, format and embed images remembered via
   `SettingsKey.vodIncludesChat`/`vodChatFormat`/`vodChatEmbedImages`): `VideoForm.validateJobs`
   queues a `chatdownload` **before** the VOD (it's quick, so it survives cancelling a long VOD),

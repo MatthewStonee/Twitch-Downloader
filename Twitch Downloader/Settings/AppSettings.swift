@@ -7,6 +7,7 @@ nonisolated enum SettingsKey {
     static let outputFolder = "outputFolder"
     static let defaultQuality = "defaultQuality"
     static let collisionPolicy = "collisionPolicy"
+    static let downloadThreads = "downloadThreads"
     // The VOD tab's "Also download chat" choices, remembered between launches.
     static let vodIncludesChat = "vodIncludesChat"
     static let vodChatFormat = "vodChatFormat"
@@ -39,5 +40,16 @@ nonisolated struct AppSettings {
 
     var collisionPolicy: CollisionPolicy {
         defaults.string(forKey: SettingsKey.collisionPolicy).flatMap(CollisionPolicy.init(rawValue:)) ?? .rename
+    }
+
+    /// `--threads` for videodownload/chatdownload. The CLI's own default is 4; it warns that
+    /// large values may get rate-limited, so the app caps it.
+    static let downloadThreadRange = 1...16
+    static let defaultDownloadThreads = 4
+
+    var downloadThreads: Int {
+        let stored = defaults.integer(forKey: SettingsKey.downloadThreads)  // 0 when unset
+        guard stored != 0 else { return Self.defaultDownloadThreads }
+        return min(max(stored, Self.downloadThreadRange.lowerBound), Self.downloadThreadRange.upperBound)
     }
 }
