@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum FeatureTab: String, CaseIterable, Identifiable {
-    case vod, clip, chat
+    case vod, clip, chat, render
 
     var id: String { rawValue }
 
@@ -10,6 +10,7 @@ enum FeatureTab: String, CaseIterable, Identifiable {
         case .vod: "VOD"
         case .clip: "Clip"
         case .chat: "Chat"
+        case .render: "Render"
         }
     }
 
@@ -18,6 +19,7 @@ enum FeatureTab: String, CaseIterable, Identifiable {
         case .vod: "play.rectangle"
         case .clip: "film"
         case .chat: "text.bubble"
+        case .render: "rectangle.stack.badge.play"
         }
     }
 }
@@ -26,13 +28,19 @@ struct ContentView: View {
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
     @AppStorage(SettingsKey.ffmpegPath) private var ffmpegPath = ""
-    @SceneStorage("selectedTab") private var selectedTab = FeatureTab.vod
+    @SceneStorage("selectedTab") private var storedTab = FeatureTab.vod
+    @State private var uiTestTab = FeatureTab.vod
+
+    /// The restored tab in normal use; UI tests always start on VOD.
+    private var selectedTab: Binding<FeatureTab> {
+        environment.isUITesting ? $uiTestTab : $storedTab
+    }
 
     var body: some View {
         VSplitView {
             VStack(spacing: 0) {
                 BinaryStatusBanner(problems: binaryProblems)
-                TabView(selection: $selectedTab) {
+                TabView(selection: selectedTab) {
                     VideoDownloadView()
                         .tabItem { Label(FeatureTab.vod.title, systemImage: FeatureTab.vod.systemImage) }
                         .tag(FeatureTab.vod)
@@ -42,6 +50,9 @@ struct ContentView: View {
                     ChatDownloadView()
                         .tabItem { Label(FeatureTab.chat.title, systemImage: FeatureTab.chat.systemImage) }
                         .tag(FeatureTab.chat)
+                    ChatRenderView()
+                        .tabItem { Label(FeatureTab.render.title, systemImage: FeatureTab.render.systemImage) }
+                        .tag(FeatureTab.render)
                 }
                 .padding(12)
             }

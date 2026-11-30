@@ -18,6 +18,7 @@ final class Twitch_DownloaderUITests: XCTestCase {
     @MainActor
     private func launchApp() -> XCUIApplication {
         let app = XCUIApplication()
+        // UI-test mode also resets the restored tab, so every test starts on VOD.
         app.launchArguments += ["-UITestMode"]
         app.launch()
         return app
@@ -49,7 +50,10 @@ final class Twitch_DownloaderUITests: XCTestCase {
     func testAppLaunches() throws {
         let app = launchApp()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5) || app.textFields["clip.input"].exists)
+        XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5), "VOD is the default tab")
+        for tab in ["VOD", "Clip", "Chat", "Render"] {
+            XCTAssertTrue(app.tabs[tab].exists || app.radioButtons[tab].exists, "tab \(tab)")
+        }
         XCTAssertFalse(app.otherElements["binaryBanner"].exists, "stub binaries should be found")
     }
 
@@ -143,5 +147,27 @@ final class Twitch_DownloaderUITests: XCTestCase {
         format.radioButtons["HTML"].click()
         XCTAssertTrue((output.value as? String ?? "").hasSuffix(".html"), "\(output.value ?? "")")
         XCTAssertTrue(download.isEnabled)
+    }
+
+    @MainActor
+    func testRenderNeedsInputAndEvenDimensions() throws {
+        let app = launchApp()
+        selectTab("Render", in: app)
+        let input = app.textFields["render.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        let render = app.buttons["render.download"]
+        XCTAssertFalse(render.isEnabled, "no input")
+
+        replaceText(in: input, with: "/tmp/chat.json")
+        XCTAssertTrue(render.isEnabled, "input set, output auto-filled")
+        XCTAssertTrue((app.textFields["render.output"].value as? String ?? "").hasSuffix("chat - Render.mp4"))
+
+        replaceText(in: app.textFields["render.width"], with: "351")
+        app.textFields["render.height"].click() // commit the number field
+        XCTAssertFalse(render.isEnabled, "odd width")
+
+        replaceText(in: app.textFields["render.width"], with: "720")
+        app.textFields["render.height"].click()
+        XCTAssertTrue(render.isEnabled)
     }
 }
