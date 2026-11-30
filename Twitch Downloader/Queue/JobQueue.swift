@@ -21,6 +21,10 @@ nonisolated struct JobSetupError: LocalizedError {
 final class JobQueue {
     private(set) var jobs: [DownloadJob] = []
     private(set) var currentJob: DownloadJob?
+    /// Called once for every job that actually ran, after its final status is set
+    /// (done, failed or cancelled while running). Jobs cancelled while still queued, and
+    /// jobs interrupted by quitting the app, never reach it. Used for download history.
+    @ObservationIgnored var onJobFinished: ((DownloadJob) -> Void)?
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
     /// What the running job would clean up after a cancel; used when the app quits, because
@@ -119,6 +123,7 @@ final class JobQueue {
         next.markRunning()
         currentTask = Task {
             await self.execute(next)
+            self.onJobFinished?(next)
             self.currentJob = nil
             self.currentTask = nil
             self.startNextIfIdle()

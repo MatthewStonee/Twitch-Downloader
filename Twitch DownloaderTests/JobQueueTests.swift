@@ -189,6 +189,28 @@ struct JobQueueTests {
         #expect(job.commandLine?.hasPrefix("/fake/TwitchDownloaderCLI clipdownload --id BashfulHelpfulSalamanderPrimeMe") == true)
     }
 
+    @Test func onJobFinishedFiresOnceForEveryJobThatRan() async {
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events([.exited(1)]), .hangAfter([]))
+        let queue = makeQueue(runner)
+        var finished: [String] = []
+        queue.onJobFinished = { finished.append("\($0.title):\($0.status)") }
+
+        queue.enqueue(clip("a.mp4"), title: "done")
+        queue.enqueue(clip("b.mp4"), title: "failed")
+        let running = queue.enqueue(clip("c.mp4"), title: "cancelled")
+        let queued = queue.enqueue(clip("d.mp4"), title: "neverRan")
+        queue.cancel(queued)
+        #expect(await eventually { running.status == .running })
+        queue.cancel(running)
+        await queue.waitUntilIdle()
+
+        #expect(finished == [
+            "done:done",
+            "failed:failed(\"TwitchDownloaderCLI exited with code 1.\")",
+            "cancelled:cancelled",
+        ])
+    }
+
     @Test func cancellingAFinishedJobDoesNothing() async {
         let queue = makeQueue(FakeCommandRunner(.events([.exited(0)])))
         let job = queue.enqueue(clip(), title: "x")

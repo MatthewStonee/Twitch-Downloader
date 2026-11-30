@@ -11,7 +11,7 @@ nonisolated enum CollisionPolicy: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// A quality the user picked. `named` values come from `info` (e.g. "1080p60", "720p").
-nonisolated enum QualityChoice: Hashable, Sendable {
+nonisolated enum QualityChoice: Hashable, Codable, Sendable {
     case best
     case worst
     case audioOnly
@@ -47,7 +47,7 @@ nonisolated enum QualityChoice: Hashable, Sendable {
     }
 }
 
-nonisolated struct VideoDownloadOptions: Equatable, Sendable {
+nonisolated struct VideoDownloadOptions: Equatable, Codable, Sendable {
     var videoID: String
     var outputURL: URL
     var quality: QualityChoice = .best
@@ -56,13 +56,13 @@ nonisolated struct VideoDownloadOptions: Equatable, Sendable {
     var trimEnd: Double?
 }
 
-nonisolated struct ClipDownloadOptions: Equatable, Sendable {
+nonisolated struct ClipDownloadOptions: Equatable, Codable, Sendable {
     var clipSlug: String
     var outputURL: URL
     var quality: QualityChoice = .best
 }
 
-nonisolated enum ChatFormat: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum ChatFormat: String, CaseIterable, Identifiable, Codable, Sendable {
     case json, html, txt
 
     var id: String { rawValue }
@@ -76,7 +76,7 @@ nonisolated enum ChatFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-nonisolated struct ChatDownloadOptions: Equatable, Sendable {
+nonisolated struct ChatDownloadOptions: Equatable, Codable, Sendable {
     /// A VOD id or a clip slug; the CLI accepts either.
     var id: String
     /// The output extension decides the format (.json/.html/.txt).
@@ -86,7 +86,7 @@ nonisolated struct ChatDownloadOptions: Equatable, Sendable {
     var embedImages: Bool = false
 }
 
-nonisolated struct ChatRenderOptions: Equatable, Sendable {
+nonisolated struct ChatRenderOptions: Equatable, Codable, Sendable {
     var inputURL: URL
     var outputURL: URL
     var width: Int = 350
@@ -97,8 +97,10 @@ nonisolated struct ChatRenderOptions: Equatable, Sendable {
     var backgroundColor: String = "#111111"
 }
 
-/// Everything a queued job needs to build its command line.
-nonisolated enum JobOptions: Equatable, Sendable {
+/// Everything a queued job needs to build its command line. `Codable` so download
+/// history can store it and "Download Again" can re-queue the exact same job; the
+/// synthesized format is pinned by a v1 sample in `HistoryTests`.
+nonisolated enum JobOptions: Equatable, Codable, Sendable {
     case video(VideoDownloadOptions)
     case clip(ClipDownloadOptions)
     case chatDownload(ChatDownloadOptions)

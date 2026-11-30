@@ -9,18 +9,23 @@ final class AppEnvironment {
     let defaults: UserDefaults
     let locator: BinaryLocator
     let queue: JobQueue
+    let history: HistoryStore
     let infoFetcher: InfoFetcher
     let isUITesting: Bool
 
-    private init(defaults: UserDefaults, runner: any CommandRunner, locator: BinaryLocator, isUITesting: Bool) {
+    private init(defaults: UserDefaults, runner: any CommandRunner, locator: BinaryLocator,
+                 history: HistoryStore, isUITesting: Bool) {
         self.defaults = defaults
         self.locator = locator
+        self.history = history
         self.isUITesting = isUITesting
         self.infoFetcher = InfoFetcher(runner: runner)
         let settingsDefaults = defaults
         self.queue = JobQueue(runner: runner) { options in
             try Self.makeContext(for: options, settings: AppSettings(defaults: settingsDefaults), locator: locator)
         }
+        history.load()
+        queue.onJobFinished = { [weak history] job in history?.record(job) }
     }
 
     static func make(arguments: [String] = ProcessInfo.processInfo.arguments) -> AppEnvironment {
@@ -29,7 +34,8 @@ final class AppEnvironment {
 
     static func live() -> AppEnvironment {
         removeStaleJobFolders()
-        return AppEnvironment(defaults: .standard, runner: ProcessCommandRunner(), locator: .live, isUITesting: false)
+        return AppEnvironment(defaults: .standard, runner: ProcessCommandRunner(), locator: .live,
+                              history: HistoryStore(fileURL: HistoryStore.defaultFileURL), isUITesting: false)
     }
 
     /// Per-job VOD segment caches live here; see `JobContext.jobTempRoot`.
@@ -51,7 +57,12 @@ final class AppEnvironment {
                      forKey: SettingsKey.outputFolder)
         let locator = BinaryLocator(isExecutable: { _ in true }, projectBinDirectory: nil,
                                     homeDirectory: URL(fileURLWithPath: "/tmp"))
-        return AppEnvironment(defaults: defaults, runner: StubCommandRunner(), locator: locator, isUITesting: true)
+        // A fresh, throwaway history per UI-test launch.
+        let historyURL = FileManager.default.temporaryDirectory
+            .appending(path: "TwitchDownloaderUITests/history.json")
+        try? FileManager.default.removeItem(at: historyURL)
+        return AppEnvironment(defaults: defaults, runner: StubCommandRunner(), locator: locator,
+                              history: HistoryStore(fileURL: historyURL), isUITesting: true)
     }
 
     var settings: AppSettings { AppSettings(defaults: defaults) }
