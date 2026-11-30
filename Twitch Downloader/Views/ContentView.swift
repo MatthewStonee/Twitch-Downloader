@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum FeatureTab: String, CaseIterable, Identifiable {
-    case vod, clip
+    case vod, clip, chat
 
     var id: String { rawValue }
 
@@ -9,6 +9,7 @@ enum FeatureTab: String, CaseIterable, Identifiable {
         switch self {
         case .vod: "VOD"
         case .clip: "Clip"
+        case .chat: "Chat"
         }
     }
 
@@ -16,6 +17,7 @@ enum FeatureTab: String, CaseIterable, Identifiable {
         switch self {
         case .vod: "play.rectangle"
         case .clip: "film"
+        case .chat: "text.bubble"
         }
     }
 }
@@ -37,6 +39,9 @@ struct ContentView: View {
                     ClipDownloadView()
                         .tabItem { Label(FeatureTab.clip.title, systemImage: FeatureTab.clip.systemImage) }
                         .tag(FeatureTab.clip)
+                    ChatDownloadView()
+                        .tabItem { Label(FeatureTab.chat.title, systemImage: FeatureTab.chat.systemImage) }
+                        .tag(FeatureTab.chat)
                 }
                 .padding(12)
             }

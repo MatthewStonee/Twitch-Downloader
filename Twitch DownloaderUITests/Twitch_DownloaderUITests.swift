@@ -124,4 +124,24 @@ final class Twitch_DownloaderUITests: XCTestCase {
         replaceText(in: app.textFields["vod.trimEnd"], with: "3:00")
         XCTAssertTrue(download.isEnabled, "valid trim")
     }
+
+    @MainActor
+    func testChatDownloadFormatSwitchesExtension() throws {
+        let app = launchApp()
+        selectTab("Chat", in: app)
+        let input = app.textFields["chat.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        let download = app.buttons["chat.download"]
+        XCTAssertFalse(download.isEnabled)
+
+        replaceText(in: input, with: "https://clips.twitch.tv/BashfulHelpfulSalamanderPrimeMe")
+        XCTAssertTrue(download.isEnabled, "chat accepts clips")
+        let output = app.textFields["chat.output"]
+        XCTAssertTrue((output.value as? String ?? "").hasSuffix(".json"))
+
+        let format = element("chat.format", in: app)
+        format.radioButtons["HTML"].click()
+        XCTAssertTrue((output.value as? String ?? "").hasSuffix(".html"), "\(output.value ?? "")")
+        XCTAssertTrue(download.isEnabled)
+    }
 }
