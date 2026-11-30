@@ -98,6 +98,7 @@ struct QueuePanel: View {
                     Text("History").tag(BottomPanel.history)
                 }
                 .pickerStyle(.segmented)
+                .tint(.controlFill)
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier("panel.mode")

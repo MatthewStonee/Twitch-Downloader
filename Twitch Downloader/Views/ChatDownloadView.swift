@@ -27,6 +27,7 @@ struct ChatDownloadView: View {
                     ForEach(ChatFormat.allCases) { format in Text(format.label).tag(format) }
                 }
                 .pickerStyle(.segmented)
+                .tint(.controlFill)
                 .fixedSize()
                 .accessibilityIdentifier("chat.format")
                 Toggle("Trim", isOn: $form.trimEnabled)

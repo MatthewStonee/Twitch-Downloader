@@ -221,6 +221,7 @@ struct FeatureForm<Content: View>: View {
                     Spacer(minLength: 0)
                     Button(buttonTitle, systemImage: "arrow.down.to.line", action: submit)
                         .buttonStyle(.borderedProminent)
+                        .tint(.controlFill)
                         .buttonBorderShape(.roundedRectangle(radius: 7))
                         .fontWeight(.semibold)
                         .controlSize(.large)
