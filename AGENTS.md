@@ -16,7 +16,8 @@ The official GUI is Windows-only (WPF); this app runs the CLI as a subprocess in
 - CLI binary: `bin/TwitchDownloaderCLI` (v1.56.5) at the project root, gitignored, already
   unquarantined. Never move it into a source folder or add it to a target.
 - FFmpeg: Homebrew, `/opt/homebrew/bin/ffmpeg`.
-- No third-party dependencies. No SwiftData/Core Data in v1; settings live in `@AppStorage`.
+- No third-party dependencies. No SwiftData/Core Data; settings live in `@AppStorage`, download
+  history in a JSON file (see "Download history").
 
 ## Build & test
 ```bash
@@ -38,7 +39,8 @@ Run build + test after every change and fix failures before moving on.
 | Input | `TwitchID`, `TimeCode`, `Validation`, `HexColor`, `OutputPathResolver` | Pure validation/normalisation. |
 | Binaries | `BinaryLocator` | Settings path → project `bin/` (DEBUG, via `#filePath`) → common dirs. Filesystem probe injected for tests. |
 | Process | `CommandRunner` protocol, `ProcessCommandRunner`, `FakeCommandRunner` (tests) | Streams output line by line as `AsyncThrowingStream`; cancelling the consuming task terminates the CLI and its child ffmpeg. |
-| Queue | `DownloadJob`, `JobQueue` (`@Observable`, MainActor) | In-memory, one job at a time; queued/running/done/failed/cancelled. |
+| Queue | `DownloadJob`, `JobQueue` (`@Observable`, MainActor) | In-memory, one job at a time; queued/running/done/failed/cancelled. `onJobFinished` fires once per job that ran. |
+| History | `HistoryEntry`, `HistoryFile` (Core), `HistoryStore` (Queue) | Persistent JSON list of completed + failed jobs. |
 | UI | One tab per feature + queue panel + log panel + `Settings` scene | Native `Form`s; ⌘, Settings, ⌘. cancel. |
 
 Concurrency: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`; the test target does not.
@@ -73,7 +75,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - `--banner=false` is always passed.
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
   `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
-- Out of scope for v1: Twitch login/OAuth, download history, auto-updates, bundling binaries.
+- Out of scope: Twitch login/OAuth, auto-updates, bundling binaries.
 
 ## Testing
 - Swift Testing for unit tests; XCUITest for UI smoke tests (app launched with `-UITestMode`,
@@ -96,6 +98,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - UI tests: in UI-test mode `ContentView` never reads `@SceneStorage` (every test starts on VOD).
   Don't launch with `-ApplePersistenceIgnoreState YES`: the SwiftUI `Window` scene then never opens.
   XCUITest sees SwiftUI's macOS tab buttons as `.tab` elements (`app.tabs["Clip"]`).
+- UI assertions after typing use `becomes(_:enabled:)` / `becomes(_:endingWith:)` (predicate waits),
+  never an instant `isEnabled` read: SwiftUI updates asynchronously and a busy Mac makes instant
+  reads flaky.
 - If UI tests fail with "Timed out while enabling automation mode", something else (e.g. another
   automation session) is holding the app; free it and rerun.
 
@@ -122,6 +127,27 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Verified on the real CLI: cancelling during `Finalizing Video [4/4]` (ffmpeg running) and
   during `Downloading [2/4]`, and quitting mid-download, leave no CLI/ffmpeg processes, no
   partial file and no segment cache.
+
+## Download history
+- Bottom panel has a `Queue | History` switch (`AppEnvironment.bottomPanel`; ⌘Y = Downloads › Show
+  History). Tabs queue jobs through `AppEnvironment.enqueue`, which switches back to Queue.
+- Recorded: **completed and failed** jobs (via `JobQueue.onJobFinished`). Not recorded: cancelled
+  jobs, jobs cancelled while queued, jobs interrupted by quitting.
+- File: `~/Library/Application Support/<bundle id>/history.json`, format
+  `{ "version": 1, "entries": [...] }`, ISO-8601 dates, newest first, **capped at 500**, written
+  atomically after every change. UI-test mode uses `$TMPDIR/TwitchDownloaderUITests/history.json`,
+  reset at each launch. The unit-test host (the live app) only *reads* the real file.
+- Entries keep the exact `JobOptions` (Codable, synthesized) for **Download Again**, the resolved
+  output path (incl. ` (1)` renames), the command line, and for failures the last 50 log lines
+  (shown in the panel's log when the entry is selected).
+- **Format stability**: `JobOptionsCodableTests.decodesVersion1Sample` pins the v1 JSON. Synthesized
+  `Decodable` requires every non-optional property, so new option fields must be optional (or get
+  custom decoding / a version bump + migration), or old history files stop loading.
+- An unreadable or newer-version file is **moved aside** as `history.corrupt-<date>.json` (never
+  overwritten); the store starts empty and shows a notice. If it can't be moved, saving is disabled.
+- Rows: Show in Finder (disabled + "File missing" badge when the file is gone), Download Again,
+  context menu (Copy Command, Copy Path, Remove from History); Delete key removes selected rows;
+  "Clear History…" asks first and never deletes downloaded files.
 
 ## App structure & manual testing
 - `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.

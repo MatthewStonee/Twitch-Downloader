@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+/// Which list the bottom panel shows.
+enum BottomPanel: String, Hashable {
+    case queue, history
+}
+
 /// Shared services for the whole app: settings store, binary lookup, the job queue and
 /// the `info` fetcher. In UI-test mode (`-UITestMode`) everything is stubbed so tests
 /// never touch the network, the real CLI or the user's settings.
@@ -12,6 +17,8 @@ final class AppEnvironment {
     let history: HistoryStore
     let infoFetcher: InfoFetcher
     let isUITesting: Bool
+    /// Queue or History in the bottom panel (⌘Y shows History).
+    var bottomPanel: BottomPanel = .queue
 
     private init(defaults: UserDefaults, runner: any CommandRunner, locator: BinaryLocator,
                  history: HistoryStore, isUITesting: Bool) {
@@ -66,6 +73,14 @@ final class AppEnvironment {
     }
 
     var settings: AppSettings { AppSettings(defaults: defaults) }
+
+    /// Queues a job and brings the queue into view, so a new download is never hidden
+    /// behind the History list.
+    @discardableResult
+    func enqueue(_ options: JobOptions, title: String) -> DownloadJob {
+        bottomPanel = .queue
+        return queue.enqueue(options, title: title)
+    }
 
     func locateCLI(settingsPath: String? = nil) -> LocateResult {
         locator.locate(.cli, settingsPath: settingsPath ?? settings.cliPath)

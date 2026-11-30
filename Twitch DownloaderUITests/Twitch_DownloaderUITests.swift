@@ -41,6 +41,24 @@ final class Twitch_DownloaderUITests: XCTestCase {
         tab.click()
     }
 
+    /// Waits for `isEnabled` to reach `enabled` (SwiftUI updates asynchronously after typing).
+    @MainActor
+    private func becomes(_ element: XCUIElement, enabled: Bool, timeout: TimeInterval = 5) -> Bool {
+        wait(element, NSPredicate(format: "isEnabled == %@", NSNumber(value: enabled)), timeout: timeout)
+    }
+
+    /// Waits for a text field's value to end with `suffix`.
+    @MainActor
+    private func becomes(_ element: XCUIElement, endingWith suffix: String, timeout: TimeInterval = 5) -> Bool {
+        wait(element, NSPredicate(format: "value ENDSWITH %@", suffix), timeout: timeout)
+    }
+
+    @MainActor
+    private func wait(_ element: XCUIElement, _ predicate: NSPredicate, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     @MainActor
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
@@ -64,19 +82,19 @@ final class Twitch_DownloaderUITests: XCTestCase {
         let input = app.textFields["clip.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         let download = app.buttons["clip.download"]
-        XCTAssertFalse(download.isEnabled, "empty input")
+        XCTAssertTrue(becomes(download, enabled: false), "empty input")
 
         replaceText(in: input, with: "not a url!!")
-        XCTAssertFalse(download.isEnabled, "invalid input")
+        XCTAssertTrue(becomes(download, enabled: false), "invalid input")
 
         replaceText(in: input, with: "https://www.twitch.tv/videos/436785577")
-        XCTAssertFalse(download.isEnabled, "VOD link on the clip tab")
+        XCTAssertTrue(becomes(download, enabled: false), "VOD link on the clip tab")
 
         replaceText(in: input, with: "https://clips.twitch.tv/BashfulHelpfulSalamanderPrimeMe")
-        XCTAssertTrue(download.isEnabled, "valid clip with auto-filled output path")
+        XCTAssertTrue(becomes(download, enabled: true), "valid clip with auto-filled output path")
 
         replaceText(in: app.textFields["clip.output"], with: "relative.mp4")
-        XCTAssertFalse(download.isEnabled, "relative output path")
+        XCTAssertTrue(becomes(download, enabled: false), "relative output path")
     }
 
     @MainActor
@@ -113,20 +131,20 @@ final class Twitch_DownloaderUITests: XCTestCase {
         let input = app.textFields["vod.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         let download = app.buttons["vod.download"]
-        XCTAssertFalse(download.isEnabled)
+        XCTAssertTrue(becomes(download, enabled: false))
 
         replaceText(in: input, with: "https://www.twitch.tv/videos/436785577")
-        XCTAssertTrue(download.isEnabled, "valid VOD")
+        XCTAssertTrue(becomes(download, enabled: true), "valid VOD")
 
         element("vod.trim", in: app).click()
-        XCTAssertFalse(download.isEnabled, "trim on with no times")
+        XCTAssertTrue(becomes(download, enabled: false), "trim on with no times")
 
         replaceText(in: app.textFields["vod.trimStart"], with: "2:00")
         replaceText(in: app.textFields["vod.trimEnd"], with: "1:00")
-        XCTAssertFalse(download.isEnabled, "end before start")
+        XCTAssertTrue(becomes(download, enabled: false), "end before start")
 
         replaceText(in: app.textFields["vod.trimEnd"], with: "3:00")
-        XCTAssertTrue(download.isEnabled, "valid trim")
+        XCTAssertTrue(becomes(download, enabled: true), "valid trim")
     }
 
     @MainActor
@@ -136,17 +154,17 @@ final class Twitch_DownloaderUITests: XCTestCase {
         let input = app.textFields["chat.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         let download = app.buttons["chat.download"]
-        XCTAssertFalse(download.isEnabled)
+        XCTAssertTrue(becomes(download, enabled: false))
 
         replaceText(in: input, with: "https://clips.twitch.tv/BashfulHelpfulSalamanderPrimeMe")
-        XCTAssertTrue(download.isEnabled, "chat accepts clips")
+        XCTAssertTrue(becomes(download, enabled: true), "chat accepts clips")
         let output = app.textFields["chat.output"]
-        XCTAssertTrue((output.value as? String ?? "").hasSuffix(".json"))
+        XCTAssertTrue(becomes(output, endingWith: ".json"))
 
         let format = element("chat.format", in: app)
         format.radioButtons["HTML"].click()
-        XCTAssertTrue((output.value as? String ?? "").hasSuffix(".html"), "\(output.value ?? "")")
-        XCTAssertTrue(download.isEnabled)
+        XCTAssertTrue(becomes(output, endingWith: ".html"), "\(output.value ?? "")")
+        XCTAssertTrue(becomes(download, enabled: true))
     }
 
     @MainActor
@@ -156,19 +174,19 @@ final class Twitch_DownloaderUITests: XCTestCase {
         let input = app.textFields["render.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         let render = app.buttons["render.download"]
-        XCTAssertFalse(render.isEnabled, "no input")
+        XCTAssertTrue(becomes(render, enabled: false), "no input")
 
         replaceText(in: input, with: "/tmp/chat.json")
-        XCTAssertTrue(render.isEnabled, "input set, output auto-filled")
-        XCTAssertTrue((app.textFields["render.output"].value as? String ?? "").hasSuffix("chat - Render.mp4"))
+        XCTAssertTrue(becomes(render, enabled: true), "input set, output auto-filled")
+        XCTAssertTrue(becomes(app.textFields["render.output"], endingWith: "chat - Render.mp4"))
 
         replaceText(in: app.textFields["render.width"], with: "351")
         app.textFields["render.height"].click() // commit the number field
-        XCTAssertFalse(render.isEnabled, "odd width")
+        XCTAssertTrue(becomes(render, enabled: false), "odd width")
 
         replaceText(in: app.textFields["render.width"], with: "720")
         app.textFields["render.height"].click()
-        XCTAssertTrue(render.isEnabled)
+        XCTAssertTrue(becomes(render, enabled: true))
     }
 
     @MainActor
@@ -197,5 +215,78 @@ final class Twitch_DownloaderUITests: XCTestCase {
         app.typeKey(".", modifierFlags: .command) // Downloads › Cancel Current Download
         XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["job.showInFinder"].exists)
+    }
+
+    // MARK: History
+
+    @MainActor
+    private func queueStubClip(in app: XCUIApplication) {
+        selectTab("Clip", in: app)
+        let input = app.textFields["clip.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "BashfulHelpfulSalamanderPrimeMe")
+        app.buttons["clip.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["UI Test Clip"].waitForExistence(timeout: 5))
+        XCTAssertTrue(becomes(app.buttons["clip.download"], enabled: true))
+        app.buttons["clip.download"].click()
+        // The stub "downloads" in ~1.5 s.
+        XCTAssertTrue(app.buttons["job.showInFinder"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func showPanel(_ title: String, in app: XCUIApplication) {
+        let control = element("panel.mode", in: app)
+        XCTAssertTrue(control.waitForExistence(timeout: 5))
+        control.radioButtons[title].click()
+    }
+
+    @MainActor
+    func testFinishedDownloadAppearsInHistoryAndCanRunAgain() throws {
+        let app = launchApp()
+        showPanel("History", in: app)
+        XCTAssertTrue(app.staticTexts["No History"].waitForExistence(timeout: 5), "fresh history per UI-test launch")
+
+        queueStubClip(in: app)
+        showPanel("History", in: app)
+        let row = element("history.UI Test Clip", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        // Download Again re-queues the job and brings the queue back into view.
+        row.buttons["history.downloadAgain"].click()
+        XCTAssertTrue(element("queue.list", in: app).waitForExistence(timeout: 5))
+        let finished = app.buttons.matching(identifier: "job.showInFinder")
+        XCTAssertTrue(wait(finished.element(boundBy: 1), NSPredicate(format: "exists == true"), timeout: 10),
+                      "second run of the same clip finished")
+
+        showPanel("History", in: app)
+        let rows = app.descendants(matching: .any).matching(identifier: "history.UI Test Clip")
+        XCTAssertTrue(wait(rows.element(boundBy: 1), NSPredicate(format: "exists == true"), timeout: 5),
+                      "both runs are in history")
+    }
+
+    @MainActor
+    func testClearHistoryAsksThenEmptiesTheList() throws {
+        let app = launchApp()
+        queueStubClip(in: app)
+        showPanel("History", in: app)
+        XCTAssertTrue(element("history.UI Test Clip", in: app).waitForExistence(timeout: 5))
+
+        app.buttons["history.clear"].click()
+        let confirm = app.buttons["Clear History"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "confirmation dialog")
+        confirm.click()
+
+        XCTAssertTrue(app.staticTexts["No History"].waitForExistence(timeout: 5))
+        XCTAssertTrue(becomes(app.buttons["history.clear"], enabled: false))
+    }
+
+    @MainActor
+    func testCommandYShowsHistory() throws {
+        let app = launchApp()
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("history.search", in: app).exists)
+        app.typeKey("y", modifierFlags: .command)
+        XCTAssertTrue(element("history.search", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No History"].exists)
     }
 }

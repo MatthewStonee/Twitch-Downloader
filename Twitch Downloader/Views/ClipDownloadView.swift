@@ -101,7 +101,7 @@ struct ClipDownloadView: View {
 
     private func download() {
         guard canDownload, let options = validation.value else { return }
-        environment.queue.enqueue(options, title: loader.info?.title ?? clipID ?? "Clip")
+        environment.enqueue(options, title: loader.info?.title ?? clipID ?? "Clip")
         // Ready for the next clip.
         form.input = ""
         form.outputPath = ""

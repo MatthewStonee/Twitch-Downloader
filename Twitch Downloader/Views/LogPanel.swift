@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Monospaced CLI output for one job, following the newest line.
+/// Monospaced CLI output, following the newest line. Used for live jobs and for the
+/// log tail saved with failed history entries.
 struct LogPanel: View {
-    let job: DownloadJob?
+    let lines: [DownloadJob.LogLine]
+    var placeholder = "No output yet."
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -12,8 +14,8 @@ struct LogPanel: View {
                 // status lines whenever a long command line is scrolled into view.
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        if let job {
-                            ForEach(job.log) { line in
+                        if !lines.isEmpty {
+                            ForEach(lines) { line in
                                 Text(line.text)
                                     .foregroundStyle(line.isError ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -21,7 +23,7 @@ struct LogPanel: View {
                                     .id(line.id)
                             }
                         } else {
-                            Text("No output yet.").foregroundStyle(.secondary)
+                            Text(placeholder).foregroundStyle(.secondary)
                         }
                     }
                     .font(.system(.caption, design: .monospaced))
@@ -32,16 +34,16 @@ struct LogPanel: View {
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-                .onChange(of: job?.log.last) {
-                    if let last = job?.log.last { proxy.scrollTo(last.id, anchor: .bottomLeading) }
+                .onChange(of: lines.last) {
+                    if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottomLeading) }
                 }
             }
             Button("Copy Log") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(job?.logText ?? "", forType: .string)
+                NSPasteboard.general.setString(lines.map(\.text).joined(separator: "\n"), forType: .string)
             }
             .controlSize(.small)
-            .disabled(job?.log.isEmpty ?? true)
+            .disabled(lines.isEmpty)
         }
         .accessibilityIdentifier("log.panel")
     }

@@ -126,7 +126,7 @@ struct ChatDownloadView: View {
     private func download() {
         guard canDownload, let options = validation.value else { return }
         let title = loader.info.map { "\($0.title) (chat)" } ?? "Chat \(twitchID?.value ?? "")"
-        environment.queue.enqueue(options, title: title)
+        environment.enqueue(options, title: title)
         form.input = ""
         form.outputPath = ""
         form.trimEnabled = false

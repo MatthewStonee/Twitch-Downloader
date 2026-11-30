@@ -133,7 +133,7 @@ struct ChatRenderView: View {
     private func render() {
         guard canRender, let options = validation.value else { return }
         let title = URL(fileURLWithPath: form.inputPath).lastPathComponent
-        environment.queue.enqueue(options, title: title)
+        environment.enqueue(options, title: title)
         // Keep the render settings for the next file; clear the files.
         form.inputPath = ""
         form.outputPath = ""

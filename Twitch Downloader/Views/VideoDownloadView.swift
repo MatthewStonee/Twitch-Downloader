@@ -109,7 +109,7 @@ struct VideoDownloadView: View {
 
     private func download() {
         guard canDownload, let options = validation.value else { return }
-        environment.queue.enqueue(options, title: loader.info?.title ?? videoID ?? "VOD")
+        environment.enqueue(options, title: loader.info?.title ?? videoID ?? "VOD")
         form.input = ""
         form.outputPath = ""
         form.trimEnabled = false

@@ -28,6 +28,9 @@ struct Twitch_DownloaderApp: App {
                 Button("Clear Finished") { environment.queue.clearFinished() }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(!environment.queue.hasFinishedJobs)
+                Divider()
+                Button("Show History") { environment.bottomPanel = .history }
+                    .keyboardShortcut("y", modifiers: .command)
             }
         }
 
