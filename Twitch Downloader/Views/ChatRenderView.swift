@@ -3,6 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ChatRenderView: View {
+    var isSelected: Bool
+
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
@@ -12,52 +14,44 @@ struct ChatRenderView: View {
     @State private var autoOutputPath = ""
 
     var body: some View {
-        FeatureForm(issues: visibleIssues, buttonTitle: "Render", canSubmit: canRender,
-                    identifier: "render", submit: render) {
-            Section {
-                LabeledContent("Chat JSON") {
-                    HStack {
-                        TextField("Chat JSON", text: $form.inputPath, prompt: Text("Chat file (.json or .json.gz)"))
-                            .labelsHidden()
-                            .truncationMode(.head)
-                            .accessibilityIdentifier("render.input")
-                        Button("Choose…", action: chooseInput)
-                            .accessibilityIdentifier("render.chooseInput")
-                    }
-                }
-            } footer: {
-                Text("Download chat as JSON in the Chat tab first. Turn on “Embed images” to render offline-ready files.")
-                    .foregroundStyle(.secondary)
+        FeatureForm(isSelected: isSelected, title: "Render chat", issues: visibleIssues, buttonTitle: "Queue Render",
+                    canSubmit: canRender, identifier: "render", submit: render) {
+            VStack(alignment: .leading, spacing: 8) {
+                SourceField(label: "Chat JSON", prompt: "Choose a chat file (.json or .json.gz)",
+                            text: $form.inputPath, identifier: "render", fileInput: true, action: chooseInput)
+                Text("Use a JSON file from the Chat tab. Embed images when downloading for offline rendering.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
-
-            Section("Video") {
-                LabeledContent("Resolution") {
-                    HStack(spacing: 4) {
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    Text("Resolution")
+                    HStack(spacing: 5) {
                         numberField("Width", value: $form.width, identifier: "render.width")
                         Text("×").foregroundStyle(.secondary)
                         numberField("Height", value: $form.height, identifier: "render.height")
                     }
-                }
-                LabeledContent("Framerate") {
-                    HStack(spacing: 4) {
+                    Text("Framerate")
+                    HStack(spacing: 5) {
                         numberField("Framerate", value: $form.framerate, identifier: "render.framerate")
                         Text("fps").foregroundStyle(.secondary)
                     }
                 }
-                LabeledContent("Font size") {
+                GridRow {
+                    Text("Font size")
                     numberField("Font size", value: $form.fontSize, identifier: "render.fontSize")
-                }
-                ColorPicker(selection: backgroundColor, supportsOpacity: true) {
                     Text("Background")
-                    Text(form.backgroundColor).monospaced()
+                    HStack(spacing: 5) {
+                        ColorPicker("Background", selection: backgroundColor, supportsOpacity: true)
+                            .labelsHidden()
+                            .accessibilityIdentifier("render.background")
+                        Text(form.backgroundColor).font(.callout.monospaced())
+                    }
                 }
-                .accessibilityIdentifier("render.background")
             }
-
-            Section {
-                OutputFileField(path: $form.outputPath, allowedContentTypes: [.mpeg4Movie],
-                                suggestedName: "\(baseName).mp4", defaultFolder: folderURL, identifier: "render")
-            }
+            Divider()
+            OutputFileField(path: $form.outputPath, allowedContentTypes: [.mpeg4Movie],
+                            suggestedName: "\(baseName).mp4", defaultFolder: folderURL, identifier: "render")
         }
         .onChange(of: form.inputPath) { refreshOutputPath() }
         .onChange(of: outputFolder) { refreshOutputPath() }
@@ -65,9 +59,9 @@ struct ChatRenderView: View {
 
     private func numberField(_ title: String, value: Binding<Int>, identifier: String) -> some View {
         TextField(title, value: value, format: .number.grouping(.never))
-            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.trailing)
-            .frame(width: 70)
+            .frame(width: 56)
             .accessibilityIdentifier(identifier)
     }
 

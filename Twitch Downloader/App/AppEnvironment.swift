@@ -20,6 +20,13 @@ final class AppEnvironment {
     /// Queue or History in the bottom panel (⌘Y shows History).
     var bottomPanel: BottomPanel = .queue
 
+    var isActivityExpanded = false
+
+    func showHistory() {
+        bottomPanel = .history
+        isActivityExpanded = true
+    }
+
     private init(defaults: UserDefaults, runner: any CommandRunner, locator: BinaryLocator,
                  history: HistoryStore, isUITesting: Bool) {
         self.defaults = defaults

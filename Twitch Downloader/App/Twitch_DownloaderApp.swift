@@ -19,7 +19,8 @@ struct Twitch_DownloaderApp: App {
                 .defaultAppStorage(environment.defaults)
                 .onAppear { appDelegate.environment = environment }
         }
-        .defaultSize(width: 780, height: 900)
+        .defaultSize(width: 780, height: 560)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandMenu("Downloads") {
                 Button("Cancel Current Download") { environment.queue.cancelCurrent() }
@@ -29,7 +30,7 @@ struct Twitch_DownloaderApp: App {
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(!environment.queue.hasFinishedJobs)
                 Divider()
-                Button("Show History") { environment.bottomPanel = .history }
+                Button("Show History") { environment.showHistory() }
                     .keyboardShortcut("y", modifiers: .command)
             }
         }

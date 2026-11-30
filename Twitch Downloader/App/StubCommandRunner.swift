@@ -16,11 +16,24 @@ nonisolated struct StubCommandRunner: CommandRunner {
                     continuation.finish()
                     return
                 }
-                for percent in stride(from: 0, through: 100, by: 10) {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    if Task.isCancelled { return }
-                    continuation.yield(.stdout("[STATUS] - Downloading \(percent)%"))
+                if request.arguments.contains("UnavailableTestClip") {
+                    continuation.yield(.stdout("[ERROR] - This test clip is unavailable."))
+                    continuation.yield(.exited(1))
+                    continuation.finish()
+                    return
                 }
+                // Hold one real progress phase long enough for keyboard and AX checks.
+                if request.arguments.contains("SlowTestClip") {
+                    continuation.yield(.stdout("[STATUS] - Downloading 62%"))
+                    try? await Task.sleep(for: .seconds(4))
+                } else {
+                    for percent in stride(from: 0, through: 100, by: 10) {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if Task.isCancelled { return }
+                        continuation.yield(.stdout("[STATUS] - Downloading \(percent)%"))
+                    }
+                }
+                if Task.isCancelled { return }
                 continuation.yield(.exited(0))
                 continuation.finish()
             }
@@ -33,7 +46,7 @@ nonisolated struct StubCommandRunner: CommandRunner {
     """#
 
     static let vodInfo = #"""
-    {"data":{"video":{"title":"UI Test VOD","lengthSeconds":600,"owner":{"displayName":"Tester"}}}}
+    {"data":{"video":{"title":"Xbox E3 2019 Briefing","lengthSeconds":7470,"owner":{"displayName":"Xbox"}}}}
     null
     #EXTM3U
     #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="chunked",NAME="1080p60",AUTOSELECT=NO,DEFAULT=NO

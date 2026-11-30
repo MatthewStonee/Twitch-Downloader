@@ -12,15 +12,16 @@ struct OutputFileField: View {
     var identifier: String
 
     var body: some View {
-        LabeledContent(label) {
-            HStack {
-                TextField(label, text: $path, prompt: Text("Output file"))
-                    .labelsHidden()
-                    .truncationMode(.head)
-                    .accessibilityIdentifier("\(identifier).output")
-                Button("Choose…", action: choose)
-                    .accessibilityIdentifier("\(identifier).chooseOutput")
-            }
+        HStack(spacing: 12) {
+            Text(label).fontWeight(.medium)
+            TextField(label, text: $path, prompt: Text("Output file"))
+                .textFieldStyle(.roundedBorder)
+                .truncationMode(.head)
+                .accessibilityLabel(label)
+                .help(path)
+                .accessibilityIdentifier("\(identifier).output")
+            Button("Choose…", action: choose)
+                .accessibilityIdentifier("\(identifier).chooseOutput")
         }
     }
 
@@ -51,12 +52,17 @@ struct QualityPicker: View {
     var identifier: String
 
     var body: some View {
-        Picker("Quality", selection: $selection) {
-            ForEach(choices, id: \.self) { choice in
-                Text(label(for: choice)).tag(choice)
+        HStack(spacing: 12) {
+            Text("Quality").fontWeight(.medium)
+            Picker("Quality", selection: $selection) {
+                ForEach(choices, id: \.self) { choice in
+                    Text(label(for: choice)).tag(choice)
+                }
             }
+            .labelsHidden()
+            .frame(width: 168)
+            .accessibilityIdentifier("\(identifier).quality")
         }
-        .accessibilityIdentifier("\(identifier).quality")
     }
 
     private var choices: [QualityChoice] {
@@ -97,26 +103,87 @@ struct IssueList: View {
     }
 }
 
-/// Title / channel / duration after "Get Info", or the loader's error.
+/// Common first control for remote media and local chat files.
+struct SourceField: View {
+    let label: String
+    let prompt: String
+    @Binding var text: String
+    let identifier: String
+    var fileInput = false
+    var actionEnabled = true
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: fileInput ? "doc.text" : "link")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField(label, text: $text, prompt: Text(prompt))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15))
+                    .focused($focused)
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("\(identifier).input")
+                    .onSubmit { if !fileInput && actionEnabled { action() } }
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 38)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(focused ? Color.accentColor : Color(nsColor: .separatorColor),
+                                  lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            Button(fileInput ? "Choose…" : "Get Info", action: action)
+                .disabled(!actionEnabled)
+                .accessibilityIdentifier("\(identifier).\(fileInput ? "chooseInput" : "getInfo")")
+        }
+        .defaultFocus($focused, true)
+        .task {
+            // The outgoing editor relinquishes its field editor during the tab change.
+            await Task.yield()
+            if !Task.isCancelled { focused = true }
+        }
+        .onChange(of: text) { _, value in
+            if value.isEmpty { focused = true }
+        }
+    }
+}
+
 struct MediaInfoSummary: View {
     var state: InfoLoader.State
+    var systemImage: String
 
     var body: some View {
         switch state {
         case .idle:
             EmptyView()
         case .loading:
-            LabeledContent("Info") { ProgressView().controlSize(.small) }
-        case .loaded(let info):
-            LabeledContent("Title") { Text(info.title).textSelection(.enabled).lineLimit(2) }
-            if let channel = info.channel {
-                LabeledContent("Channel") { Text(channel) }
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Getting info…").foregroundStyle(.secondary)
             }
-            if let duration = info.durationSeconds {
-                LabeledContent("Length") { Text(TimeCode.format(duration)).monospacedDigit() }
+        case .loaded(let info):
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                    .frame(width: 44, height: 44)
+                    .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(info.title).font(.title3.weight(.semibold)).textSelection(.enabled).lineLimit(2)
+                    let detail = [info.channel, info.durationSeconds.map(TimeCode.format)].compactMap { $0 }
+                    if !detail.isEmpty {
+                        Text(detail.joined(separator: "  ·  ")).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
             }
         case .failed(let message):
-            Label(message, systemImage: "xmark.octagon.fill")
+            Label(message, systemImage: "exclamationmark.circle")
                 .foregroundStyle(.red)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
@@ -124,31 +191,48 @@ struct MediaInfoSummary: View {
     }
 }
 
-/// A feature tab: a scrolling grouped form with a fixed footer holding the validation
-/// messages and the Download button, so the button never scrolls out of view.
+/// Only the editor scrolls. Its action and the activity bar remain within reach.
 struct FeatureForm<Content: View>: View {
+    var isSelected: Bool
+    var title: String
     var issues: [ValidationIssue]
-    var buttonTitle = "Download"
+    var buttonTitle = "Add to Queue"
     var canSubmit: Bool
     var identifier: String
     var submit: () -> Void
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form { content }
-                .formStyle(.grouped)
-            Divider()
-            HStack(alignment: .center, spacing: 12) {
-                IssueList(issues: issues)
-                Spacer(minLength: 0)
-                Button(buttonTitle, action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSubmit)
-                    .accessibilityIdentifier("\(identifier).download")
+        if isSelected {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text(title)
+                            .font(.system(size: 27, weight: .bold))
+                            .accessibilityAddTraits(.isHeader)
+                        content
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
+                }
+                HStack(spacing: 12) {
+                    IssueList(issues: issues)
+                    Spacer(minLength: 0)
+                    Button(buttonTitle, systemImage: "arrow.down.to.line", action: submit)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.roundedRectangle(radius: 7))
+                        .fontWeight(.semibold)
+                        .controlSize(.large)
+                        .fixedSize()
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSubmit)
+                        .accessibilityIdentifier("\(identifier).download")
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor))
         }
     }
 }
@@ -179,36 +263,24 @@ struct BinaryStatusBanner: View {
     }
 }
 
-/// Optional start/end trim for VOD and chat downloads.
+/// Visible only when the tool's Trim switch is on.
 struct TrimFields: View {
-    @Binding var enabled: Bool
     @Binding var start: String
     @Binding var end: String
-    /// Video length from "Get Info", shown as a hint.
     var duration: Double?
     var identifier: String
 
     var body: some View {
-        Toggle(isOn: $enabled) {
-            Text("Trim")
-            if let duration {
-                Text("Video length \(TimeCode.format(duration))")
-            }
+        HStack(spacing: 10) {
+            Text("Start")
+            TextField("Start", text: $start, prompt: Text("0:00:00"))
+                .accessibilityIdentifier("\(identifier).trimStart")
+            Text("End")
+            TextField("End", text: $end, prompt: Text(duration.map(TimeCode.format) ?? "1:00:00"))
+                .accessibilityIdentifier("\(identifier).trimEnd")
         }
-        .accessibilityIdentifier("\(identifier).trim")
-        if enabled {
-            LabeledContent("Start") {
-                TextField("Start", text: $start, prompt: Text("0:00:00"))
-                    .labelsHidden()
-                    .frame(maxWidth: 140)
-                    .accessibilityIdentifier("\(identifier).trimStart")
-            }
-            LabeledContent("End") {
-                TextField("End", text: $end, prompt: Text(duration.map(TimeCode.format) ?? "1:00:00"))
-                    .labelsHidden()
-                    .frame(maxWidth: 140)
-                    .accessibilityIdentifier("\(identifier).trimEnd")
-            }
-        }
+        .textFieldStyle(.roundedBorder)
+        .monospacedDigit()
+        .frame(maxWidth: 380)
     }
 }

@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct VideoDownloadView: View {
+    var isSelected: Bool
+
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
     @AppStorage(SettingsKey.defaultQuality) private var defaultQuality = QualityChoice.best.label
@@ -13,41 +15,37 @@ struct VideoDownloadView: View {
     @State private var autoOutputPath = ""
 
     var body: some View {
-        FeatureForm(issues: visibleIssues, canSubmit: canDownload, identifier: "vod", submit: download) {
-            Section {
-                TextField("VOD", text: $form.input, prompt: Text("https://www.twitch.tv/videos/… or VOD ID"))
-                    .accessibilityIdentifier("vod.input")
-                    .onSubmit(getInfo)
-                LabeledContent {
-                    Button("Get Info", action: getInfo)
-                        .disabled(videoID == nil || loader.isLoading)
-                        .accessibilityIdentifier("vod.getInfo")
-                } label: {
-                    Text("Fetch title, length and available qualities")
-                        .foregroundStyle(.secondary)
-                }
-                MediaInfoSummary(state: loader.state)
+        FeatureForm(isSelected: isSelected, title: "Download a VOD", issues: visibleIssues,
+                    canSubmit: canDownload, identifier: "vod", submit: download) {
+            VStack(alignment: .leading, spacing: 14) {
+                SourceField(label: "VOD URL or ID", prompt: "Paste a Twitch VOD link or ID",
+                            text: $form.input, identifier: "vod", actionEnabled: videoID != nil && !loader.isLoading,
+                            action: getInfo)
+                MediaInfoSummary(state: loader.state, systemImage: FeatureTab.vod.systemImage)
             }
-
-            Section {
+            Divider()
+            HStack(spacing: 24) {
                 QualityPicker(selection: $form.quality, options: loader.info?.qualities ?? [],
                               allowsAudioOnly: true, identifier: "vod")
-                TrimFields(enabled: $form.trimEnabled, start: $form.trimStart, end: $form.trimEnd,
+                Divider().frame(height: 18)
+                Toggle("Trim", isOn: $form.trimEnabled)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("vod.trim")
+            }
+            if form.trimEnabled {
+                TrimFields(start: $form.trimStart, end: $form.trimEnd,
                            duration: loader.info?.durationSeconds, identifier: "vod")
             }
-
-            Section {
-                OutputFileField(path: $form.outputPath,
-                                allowedContentTypes: form.quality == .audioOnly ? [.mpeg4Audio] : [.mpeg4Movie],
-                                suggestedName: "\(baseName).\(fileExtension)", defaultFolder: folderURL,
-                                identifier: "vod")
-            } footer: {
-                if form.quality == .audioOnly {
-                    Text("Audio only saves an .m4a file.").foregroundStyle(.secondary)
-                }
+            Divider()
+            OutputFileField(path: $form.outputPath,
+                            allowedContentTypes: form.quality == .audioOnly ? [.mpeg4Audio] : [.mpeg4Movie],
+                            suggestedName: "\(baseName).\(fileExtension)", defaultFolder: folderURL, identifier: "vod")
+            if form.quality == .audioOnly {
+                Text("Audio only saves an .m4a file.").font(.callout).foregroundStyle(.secondary)
             }
         }
-        .onAppear {
+        .onChange(of: defaultQuality, initial: true) {
+            guard form.input.isEmpty else { return }
             form.quality = QualityChoice(storedValue: defaultQuality)
             refreshOutputPath()
         }

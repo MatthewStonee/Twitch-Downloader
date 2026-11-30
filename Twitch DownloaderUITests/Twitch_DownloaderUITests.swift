@@ -7,6 +7,7 @@
 //  network or the real CLI.
 //
 
+import AppKit
 import XCTest
 
 final class Twitch_DownloaderUITests: XCTestCase {
@@ -16,10 +17,14 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp() -> XCUIApplication {
+    private func launchApp(appearance: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         // UI-test mode also resets the restored tab, so every test starts on VOD.
         app.launchArguments += ["-UITestMode"]
+        if let appearance {
+            app.launchEnvironment["TD_TEST_APPEARANCE"] = appearance == "Dark"
+                ? NSAppearance.Name.darkAqua.rawValue : NSAppearance.Name.aqua.rawValue
+        }
         app.launch()
         return app
     }
@@ -34,10 +39,8 @@ final class Twitch_DownloaderUITests: XCTestCase {
 
     @MainActor
     private func selectTab(_ title: String, in app: XCUIApplication) {
-        // SwiftUI's macOS TabView exposes AXRadioButton/AXTabButton, which XCUITest reports as `.tab`.
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        let tab = app.tabs[title].exists ? app.tabs[title] : app.radioButtons[title]
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "tab \(title)\n\(app.tabGroups.firstMatch.debugDescription)")
+        let tab = app.buttons["tool.\(title.lowercased())"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), "tool \(title)")
         tab.click()
     }
 
@@ -70,8 +73,12 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5), "VOD is the default tab")
         for tab in ["VOD", "Clip", "Chat", "Render"] {
-            XCTAssertTrue(app.tabs[tab].exists || app.radioButtons[tab].exists, "tab \(tab)")
+            XCTAssertTrue(app.buttons["tool.\(tab.lowercased())"].exists)
         }
+        XCTAssertTrue(app.staticTexts["No downloads yet"].exists)
+        XCTAssertFalse(element("panel.mode", in: app).exists)
+        app.typeText("436785577")
+        XCTAssertTrue(becomes(app.textFields["vod.input"], endingWith: "436785577"))
         XCTAssertFalse(app.otherElements["binaryBanner"].exists, "stub binaries should be found")
     }
 
@@ -109,19 +116,52 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["UI Test Clip"].waitForExistence(timeout: 5))
 
         app.buttons["clip.download"].click()
-        // The stub runner "downloads" in ~1.5 s; the finished row offers Show in Finder.
+        XCTAssertTrue(app.staticTexts["Finished"].waitForExistence(timeout: 10))
+        XCTAssertFalse(element("queue.list", in: app).exists)
+        app.buttons["activity.disclosure"].click()
         XCTAssertTrue(app.buttons["job.showInFinder"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields["clip.input"].value as? String ?? "", "", "form resets after queueing")
     }
 
     @MainActor
-    func testTabsSwitch() throws {
+    func testToolDraftsSurviveSwitching() throws {
         let app = launchApp()
         selectTab("Clip", in: app)
-        XCTAssertTrue(app.textFields["clip.input"].waitForExistence(timeout: 5))
+        app.typeText("BashfulHelpfulSalamanderPrimeMe")
+        XCTAssertTrue(becomes(app.textFields["clip.input"], endingWith: "BashfulHelpfulSalamanderPrimeMe"), app.debugDescription)
+        app.buttons["clip.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["UI Test Clip"].waitForExistence(timeout: 5))
+        let path = "/tmp/" + String(repeating: "Long folder name/", count: 5) + "custom.mp4"
+        replaceText(in: app.textFields["clip.output"], with: path)
         selectTab("VOD", in: app)
-        XCTAssertTrue(app.textFields["vod.input"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["clip.input"].exists)
+        app.typeText("436785577")
+        element("vod.trim", in: app).click()
+        replaceText(in: app.textFields["vod.trimStart"], with: "0:01")
+        selectTab("Clip", in: app)
+        XCTAssertTrue(app.staticTexts["UI Test Clip"].exists)
+        XCTAssertTrue(becomes(app.textFields["clip.output"], endingWith: path))
+        selectTab("VOD", in: app)
+        XCTAssertTrue(becomes(app.textFields["vod.trimStart"], endingWith: "0:01"))
+    }
+
+    @MainActor
+    func testFailedActivityOpensSelectedLog() throws {
+        let app = launchApp()
+        queueStubClip(in: app)
+        replaceText(in: app.textFields["clip.input"], with: "UnavailableTestClip")
+        app.buttons["clip.download"].click()
+        let viewLog = app.buttons["activity.viewLog"]
+        XCTAssertTrue(viewLog.waitForExistence(timeout: 5))
+        viewLog.click()
+        XCTAssertTrue(element("queue.list", in: app).waitForExistence(timeout: 5))
+        let disclosure = app.disclosureTriangles["log.disclosure"]
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
+        XCTAssertEqual(disclosure.label, "Log — UnavailableTestClip")
+        XCTAssertTrue(app.buttons["Copy Log"].isHittable)
+        let errorLine = app.staticTexts.matching(NSPredicate(format: "value == %@",
+                                                            "[ERROR] - This test clip is unavailable."))
+        XCTAssertTrue(errorLine.firstMatch.exists)
     }
 
     @MainActor
@@ -189,6 +229,55 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(becomes(render, enabled: true))
     }
 
+    /// Capture the actual native window and exercise its accessibility tree at both sizes.
+    @MainActor
+    func testWorkspaceSizesAndAppearances() throws {
+        for appearance in ["Light", "Dark"] {
+            let app = launchApp(appearance: appearance)
+            let window = app.windows["Twitch Downloader"]
+            XCTAssertTrue(window.waitForExistence(timeout: 10))
+            for size in [CGSize(width: 780, height: 560), CGSize(width: 640, height: 480)] {
+                // Window frames include the title bar. Drag past the requested minimum
+                // on the second pass and let the app enforce its content minimum.
+                let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                    .withOffset(CGVector(dx: -2, dy: -2))
+                let overshoot: CGFloat = size.width == 640 ? 40 : 0
+                let delta = CGVector(dx: size.width - window.frame.width - overshoot,
+                                     dy: size.height + 28 - window.frame.height - overshoot)
+                corner.click(forDuration: 0.15, thenDragTo: corner.withOffset(delta))
+                XCTAssertEqual(window.frame.width, size.width, accuracy: 2)
+                XCTAssertEqual(window.frame.height, size.height + 28, accuracy: 12)
+                for tool in ["VOD", "Clip", "Chat", "Render"] {
+                    selectTab(tool, in: app)
+                    let id = tool.lowercased()
+                    let field = app.textFields["\(id).input"]
+                    XCTAssertFalse(field.label.isEmpty, "\(tool) source has a spoken label")
+                    if tool == "VOD" && size.width == 780 {
+                        field.typeText("twitch.tv/videos/436785577")
+                        field.typeKey(.return, modifierFlags: [])
+                        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+                        replaceText(in: app.textFields["vod.output"], with: "~/Downloads/Xbox E3 2019 Briefing.mp4")
+                        field.click()
+                    }
+                    let action = app.buttons["\(id).download"]
+                    XCTAssertTrue(action.isHittable, "\(tool) action at \(size)")
+                    let attachment = XCTAttachment(screenshot: window.screenshot())
+                    attachment.name = "\(appearance)-\(Int(size.width))-\(tool)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+                app.buttons["activity.history"].click()
+                XCTAssertTrue(app.textFields["history.search"].isHittable)
+                for tool in ["Render", "Chat", "Clip", "VOD"] {
+                    selectTab(tool, in: app)
+                    XCTAssertTrue(app.buttons["\(tool.lowercased()).download"].isHittable)
+                }
+                app.buttons["activity.disclosure"].click()
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testSettingsWindowOpensWithCommandComma() throws {
         let app = launchApp()
@@ -200,6 +289,7 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(element("settings.outputFolder", in: app).exists)
         XCTAssertTrue(element("settings.defaultQuality", in: app).exists)
         XCTAssertTrue(element("settings.collision", in: app).exists)
+        app.typeKey("w", modifierFlags: .command)
     }
 
     @MainActor
@@ -208,9 +298,11 @@ final class Twitch_DownloaderUITests: XCTestCase {
         selectTab("Clip", in: app)
         let input = app.textFields["clip.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        replaceText(in: input, with: "BashfulHelpfulSalamanderPrimeMe")
+        replaceText(in: input, with: "SlowTestClip")
         app.buttons["clip.download"].click()
-        XCTAssertTrue(app.buttons["job.cancel"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element("activity.percent", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Downloading"].exists)
+        XCTAssertFalse(element("queue.list", in: app).exists)
 
         app.typeKey(".", modifierFlags: .command) // Downloads › Cancel Current Download
         XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5))
@@ -229,12 +321,14 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["UI Test Clip"].waitForExistence(timeout: 5))
         XCTAssertTrue(becomes(app.buttons["clip.download"], enabled: true))
         app.buttons["clip.download"].click()
-        // The stub "downloads" in ~1.5 s.
-        XCTAssertTrue(app.buttons["job.showInFinder"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Finished"].waitForExistence(timeout: 10))
     }
 
     @MainActor
     private func showPanel(_ title: String, in app: XCUIApplication) {
+        if !element("panel.mode", in: app).exists {
+            app.buttons["activity.history"].click()
+        }
         let control = element("panel.mode", in: app)
         XCTAssertTrue(control.waitForExistence(timeout: 5))
         control.radioButtons[title].click()

@@ -5,6 +5,13 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var environment: AppEnvironment?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let process = ProcessInfo.processInfo
+        if process.arguments.contains("-UITestMode"), let name = process.environment["TD_TEST_APPEARANCE"] {
+            NSApp.appearance = NSAppearance(named: NSAppearance.Name(rawValue: name))
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let environment, environment.queue.isBusy, !environment.isUITesting else { return .terminateNow }
 

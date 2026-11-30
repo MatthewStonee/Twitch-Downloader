@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ClipDownloadView: View {
+    var isSelected: Bool
+
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
     @AppStorage(SettingsKey.defaultQuality) private var defaultQuality = QualityChoice.best.label
@@ -14,30 +16,23 @@ struct ClipDownloadView: View {
     @State private var autoOutputPath = ""
 
     var body: some View {
-        FeatureForm(issues: visibleIssues, canSubmit: canDownload, identifier: "clip", submit: download) {
-            Section {
-                TextField("Clip", text: $form.input, prompt: Text("https://clips.twitch.tv/… or clip ID"))
-                    .accessibilityIdentifier("clip.input")
-                    .onSubmit(getInfo)
-                LabeledContent {
-                    Button("Get Info", action: getInfo)
-                        .disabled(clipID == nil || loader.isLoading)
-                        .accessibilityIdentifier("clip.getInfo")
-                } label: {
-                    Text("Fetch title and available qualities")
-                        .foregroundStyle(.secondary)
-                }
-                MediaInfoSummary(state: loader.state)
+        FeatureForm(isSelected: isSelected, title: "Download a clip", issues: visibleIssues,
+                    canSubmit: canDownload, identifier: "clip", submit: download) {
+            VStack(alignment: .leading, spacing: 14) {
+                SourceField(label: "Clip URL or ID", prompt: "Paste a Twitch clip link or ID",
+                            text: $form.input, identifier: "clip", actionEnabled: clipID != nil && !loader.isLoading,
+                            action: getInfo)
+                MediaInfoSummary(state: loader.state, systemImage: FeatureTab.clip.systemImage)
             }
-
-            Section {
-                QualityPicker(selection: $form.quality, options: loader.info?.qualities ?? [],
-                              allowsAudioOnly: false, identifier: "clip")
-                OutputFileField(path: $form.outputPath, allowedContentTypes: [.mpeg4Movie],
-                                suggestedName: "\(baseName).mp4", defaultFolder: folderURL, identifier: "clip")
-            }
+            Divider()
+            QualityPicker(selection: $form.quality, options: loader.info?.qualities ?? [],
+                          allowsAudioOnly: false, identifier: "clip")
+            Divider()
+            OutputFileField(path: $form.outputPath, allowedContentTypes: [.mpeg4Movie],
+                            suggestedName: "\(baseName).mp4", defaultFolder: folderURL, identifier: "clip")
         }
-        .onAppear {
+        .onChange(of: defaultQuality, initial: true) {
+            guard form.input.isEmpty else { return }
             // Clips only offer heights ("720p"); a named default is matched after Get Info.
             switch QualityChoice(storedValue: defaultQuality) {
             case .worst: form.quality = .worst

@@ -13,8 +13,7 @@ struct HistoryList: View {
         let entries = HistoryEntry.filter(history.entries, query: query)
         Group {
             if history.entries.isEmpty {
-                ContentUnavailableView("No History", systemImage: "clock.arrow.circlepath",
-                                       description: Text("Finished and failed downloads appear here."))
+                Text("No History").foregroundStyle(.secondary)
             } else if entries.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
@@ -25,7 +24,7 @@ struct HistoryList: View {
                         .tag(entry.id)
                 }
                 .listStyle(.inset)
-                .frame(minHeight: 90)
+                .frame(minHeight: 32)
                 .onDeleteCommand { remove(selection) }
                 .accessibilityIdentifier("history.list")
             }

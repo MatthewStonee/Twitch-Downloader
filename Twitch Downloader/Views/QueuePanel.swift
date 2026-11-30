@@ -4,6 +4,7 @@ import SwiftUI
 /// The bottom panel: the live queue or the download history, plus an expandable log
 /// (the selected job's output, or a failed history entry's saved log tail).
 struct QueuePanel: View {
+    let detailHeight: CGFloat
     @Environment(AppEnvironment.self) private var environment
     @State private var selection: DownloadJob.ID?
     @State private var historySelection: Set<HistoryEntry.ID> = []
@@ -13,6 +14,10 @@ struct QueuePanel: View {
 
     private var queue: JobQueue { environment.queue }
     private var history: HistoryStore { environment.history }
+
+    private var activityJob: DownloadJob? {
+        queue.currentJob ?? queue.jobs.max { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
+    }
 
     /// The selected job, else the running one, else the newest.
     private var logJob: DownloadJob? {
@@ -25,65 +30,54 @@ struct QueuePanel: View {
     }
 
     var body: some View {
-        @Bindable var environment = environment
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Picker("Show", selection: $environment.bottomPanel) {
-                    Text("Queue").tag(BottomPanel.queue)
-                    Text("History").tag(BottomPanel.history)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("panel.mode")
-
-                Spacer()
-
-                switch environment.bottomPanel {
-                case .queue:
-                    Button("Clear Finished") { queue.clearFinished() }
-                        .disabled(!queue.hasFinishedJobs)
-                        .accessibilityIdentifier("queue.clearFinished")
-                case .history:
-                    HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search history", text: $historyQuery)
-                            .textFieldStyle(.plain)
-                            .accessibilityIdentifier("history.search")
+            HStack(spacing: 12) {
+                Button {
+                    if !environment.isActivityExpanded { environment.bottomPanel = .queue }
+                    environment.isActivityExpanded.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: environment.isActivityExpanded ? "chevron.down" : "chevron.right")
+                            .font(.caption.weight(.semibold))
+                        Text("Activity").fontWeight(.semibold)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                    .frame(maxWidth: 220)
-                    Button("Clear History…") { confirmClearHistory = true }
-                        .disabled(history.entries.isEmpty)
-                        .accessibilityIdentifier("history.clear")
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityValue(environment.isActivityExpanded ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("activity.disclosure")
+                Divider().frame(height: 14)
+                if let job = activityJob {
+                    ActivitySummary(job: job)
+                    if case .failed = job.status {
+                        Button("View Log") {
+                            selection = job.id
+                            showLog = true
+                            environment.bottomPanel = .queue
+                            environment.isActivityExpanded = true
+                        }
+                        .accessibilityIdentifier("activity.viewLog")
+                    }
+                } else {
+                    Text("No downloads yet").foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if !environment.isActivityExpanded {
+                    Button("History", systemImage: "clock.arrow.circlepath") { environment.showHistory() }
+                        .buttonStyle(.borderless)
+                        .fixedSize()
+                        .accessibilityIdentifier("activity.history")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .lineLimit(1)
+            .padding(.horizontal, 18)
+            .frame(height: 40)
 
-            switch environment.bottomPanel {
-            case .queue:
-                queueList
-            case .history:
-                HistoryNotices(store: history)
-                HistoryList(selection: $historySelection, query: historyQuery)
+            if environment.isActivityExpanded {
+                Divider()
+                details.frame(height: detailHeight)
             }
-
-            Divider()
-            DisclosureGroup(isExpanded: $showLog) {
-                LogPanel(lines: logLines, placeholder: logPlaceholder)
-                    .frame(minHeight: 100, idealHeight: 150, maxHeight: 260)
-            } label: {
-                Text(logTitle)
-                    .lineLimit(1)
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation { showLog.toggle() } }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .accessibilityIdentifier("log.disclosure")
         }
         .confirmationDialog("Clear download history?", isPresented: $confirmClearHistory) {
             Button("Clear History", role: .destructive) {
@@ -95,10 +89,63 @@ struct QueuePanel: View {
         }
     }
 
+    private var details: some View {
+        @Bindable var environment = environment
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Picker("Show", selection: $environment.bottomPanel) {
+                    Text("Queue").tag(BottomPanel.queue)
+                    Text("History").tag(BottomPanel.history)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("panel.mode")
+                Spacer()
+                switch environment.bottomPanel {
+                case .queue:
+                    Button("Clear Finished") { queue.clearFinished() }
+                        .disabled(!queue.hasFinishedJobs)
+                        .accessibilityIdentifier("queue.clearFinished")
+                case .history:
+                    TextField("Search history", text: $historyQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 200)
+                        .accessibilityIdentifier("history.search")
+                    Button("Clear History…") { confirmClearHistory = true }
+                        .disabled(history.entries.isEmpty)
+                        .accessibilityIdentifier("history.clear")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            switch environment.bottomPanel {
+            case .queue:
+                queueList
+            case .history:
+                HistoryNotices(store: history)
+                HistoryList(selection: $historySelection, query: historyQuery)
+            }
+            Divider()
+            DisclosureGroup(isExpanded: $showLog) {
+                LogPanel(lines: logLines, placeholder: logPlaceholder)
+                    .accessibilityLabel(logTitle)
+                    .frame(height: detailHeight * 0.40)
+            } label: {
+                Text(logTitle)
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showLog.toggle() }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            .accessibilityIdentifier("log.disclosure")
+        }
+    }
+
     @ViewBuilder private var queueList: some View {
         if queue.jobs.isEmpty {
-            ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                   description: Text("Jobs you start appear here."))
+            Text("No downloads in the queue").foregroundStyle(.secondary)
                 .frame(maxHeight: .infinity)
         } else {
             List(queue.jobs, selection: $selection) { job in
@@ -108,7 +155,7 @@ struct QueuePanel: View {
                     .tag(job.id)
             }
             .listStyle(.inset)
-            .frame(minHeight: 90)
+            .frame(minHeight: 32)
             .accessibilityIdentifier("queue.list")
         }
     }
@@ -143,6 +190,46 @@ struct QueuePanel: View {
         case .queue: "No output yet."
         case .history: "Select a failed download to see its saved log."
         }
+    }
+}
+
+/// The live strip stays readable even when the active job's title is long.
+private struct ActivitySummary: View {
+    let job: DownloadJob
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(job.title)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            switch job.status {
+            case .queued:
+                Text("Waiting")
+            case .running:
+                Text(job.progressPhase ?? job.statusText)
+                    .font(.caption)
+                if let progress = job.progress {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .tint(.accentColor)
+                        .frame(minWidth: 36, idealWidth: 92, maxWidth: 110)
+                        .accessibilityHidden(true)
+                    Text(progress, format: .percent)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .accessibilityIdentifier("activity.percent")
+                }
+            case .done:
+                Label("Finished", systemImage: "checkmark.circle").foregroundStyle(.green)
+            case .failed:
+                Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+            case .cancelled:
+                Text("Cancelled")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .contain)
     }
 }
 

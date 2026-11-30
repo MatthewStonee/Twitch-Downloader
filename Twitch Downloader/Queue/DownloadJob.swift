@@ -30,7 +30,11 @@ final class DownloadJob: Identifiable {
     /// The real output file. Resolved at start (collision policy) and updated if the
     /// CLI reports a rename.
     var outputURL: URL
-    private(set) var status: Status = .queued
+    private(set) var finishedAt: Date?
+    private(set) var status: Status = .queued {
+        didSet { if status.isFinished { finishedAt = Date() } }
+    }
+    private(set) var progressPhase: String?
     /// 0...1, or nil while the current phase has no percentage.
     private(set) var progress: Double?
     private(set) var statusText = "Queued"
@@ -119,6 +123,7 @@ final class DownloadJob: Identifiable {
         let parsed = ProgressParser.parse(text)
         switch parsed {
         case .progress(let info):
+            progressPhase = info.label
             progress = info.fraction
             statusText = info.message
             if trailingProgressLabel == info.label, !log.isEmpty {
@@ -129,6 +134,7 @@ final class DownloadJob: Identifiable {
             }
             return
         case .status(let message):
+            progressPhase = nil
             statusText = message
             progress = nil
         case .error(let message):

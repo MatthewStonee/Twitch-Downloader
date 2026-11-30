@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ChatDownloadView: View {
+    var isSelected: Bool
+
     @Environment(AppEnvironment.self) private var environment
     @AppStorage(SettingsKey.outputFolder) private var outputFolder = AppSettings.defaultOutputFolderPath
     @AppStorage(SettingsKey.cliPath) private var cliPath = ""
@@ -11,46 +13,40 @@ struct ChatDownloadView: View {
     @State private var autoOutputPath = ""
 
     var body: some View {
-        FeatureForm(issues: visibleIssues, canSubmit: canDownload, identifier: "chat", submit: download) {
-            Section {
-                TextField("VOD or clip", text: $form.input, prompt: Text("VOD or clip URL or ID"))
-                    .accessibilityIdentifier("chat.input")
-                    .onSubmit(getInfo)
-                LabeledContent {
-                    Button("Get Info", action: getInfo)
-                        .disabled(twitchID == nil || loader.isLoading)
-                        .accessibilityIdentifier("chat.getInfo")
-                } label: {
-                    Text("Fetch title and length").foregroundStyle(.secondary)
-                }
-                MediaInfoSummary(state: loader.state)
+        FeatureForm(isSelected: isSelected, title: "Download chat", issues: visibleIssues,
+                    canSubmit: canDownload, identifier: "chat", submit: download) {
+            VStack(alignment: .leading, spacing: 14) {
+                SourceField(label: "VOD or clip URL or ID", prompt: "Paste a Twitch VOD or clip link, or an ID",
+                            text: $form.input, identifier: "chat", actionEnabled: twitchID != nil && !loader.isLoading,
+                            action: getInfo)
+                MediaInfoSummary(state: loader.state, systemImage: FeatureTab.chat.systemImage)
             }
-
-            Section {
+            Divider()
+            HStack(spacing: 24) {
                 Picker("Format", selection: $form.format) {
-                    ForEach(ChatFormat.allCases) { format in
-                        Text(format.label).tag(format)
-                    }
+                    ForEach(ChatFormat.allCases) { format in Text(format.label).tag(format) }
                 }
                 .pickerStyle(.segmented)
+                .fixedSize()
                 .accessibilityIdentifier("chat.format")
-
-                Toggle(isOn: $form.embedImages) {
-                    Text("Embed images")
-                    Text("Stores emotes and badges in the file so it can be rendered offline. Makes the file larger.")
-                }
-                .disabled(form.format == .txt)
-                .accessibilityIdentifier("chat.embedImages")
-
-                TrimFields(enabled: $form.trimEnabled, start: $form.trimStart, end: $form.trimEnd,
+                Toggle("Trim", isOn: $form.trimEnabled)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("chat.trim")
+            }
+            if form.trimEnabled {
+                TrimFields(start: $form.trimStart, end: $form.trimEnd,
                            duration: loader.info?.durationSeconds, identifier: "chat")
             }
-
-            Section {
-                OutputFileField(path: $form.outputPath, allowedContentTypes: [contentType],
-                                suggestedName: "\(baseName).\(form.format.fileExtension)",
-                                defaultFolder: folderURL, identifier: "chat")
+            Toggle(isOn: $form.embedImages) {
+                Text("Embed images")
+                Text("Include emotes and badges for offline rendering. This increases file size.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
+            .disabled(form.format == .txt)
+            .accessibilityIdentifier("chat.embedImages")
+            Divider()
+            OutputFileField(path: $form.outputPath, allowedContentTypes: [contentType],
+                            suggestedName: "\(baseName).\(form.format.fileExtension)", defaultFolder: folderURL, identifier: "chat")
         }
         .onAppear(perform: refreshOutputPath)
         .onChange(of: form.input) {

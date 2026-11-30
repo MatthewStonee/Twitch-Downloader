@@ -37,31 +37,46 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VSplitView {
+        GeometryReader { geometry in
             VStack(spacing: 0) {
-                BinaryStatusBanner(problems: binaryProblems)
-                TabView(selection: selectedTab) {
-                    VideoDownloadView()
-                        .tabItem { Label(FeatureTab.vod.title, systemImage: FeatureTab.vod.systemImage) }
-                        .tag(FeatureTab.vod)
-                    ClipDownloadView()
-                        .tabItem { Label(FeatureTab.clip.title, systemImage: FeatureTab.clip.systemImage) }
-                        .tag(FeatureTab.clip)
-                    ChatDownloadView()
-                        .tabItem { Label(FeatureTab.chat.title, systemImage: FeatureTab.chat.systemImage) }
-                        .tag(FeatureTab.chat)
-                    ChatRenderView()
-                        .tabItem { Label(FeatureTab.render.title, systemImage: FeatureTab.render.systemImage) }
-                        .tag(FeatureTab.render)
+                HStack(spacing: 4) {
+                    ForEach(FeatureTab.allCases) { tool in
+                        let selected = selectedTab.wrappedValue == tool
+                        Button {
+                            selectedTab.wrappedValue = tool
+                        } label: {
+                            Label(tool.title, systemImage: tool.systemImage)
+                                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                .padding(.horizontal, 13)
+                                .frame(height: 30)
+                                .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                .background(selected ? Color.accentColor.opacity(0.12) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("tool.\(tool.rawValue)")
+                    }
                 }
-                .padding(12)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                Divider()
+                BinaryStatusBanner(problems: binaryProblems)
+                // The tools own their drafts for the lifetime of the window. Only the
+                // selected form mounts its controls, focus targets and keyboard shortcuts.
+                ZStack {
+                    VideoDownloadView(isSelected: selectedTab.wrappedValue == .vod)
+                    ClipDownloadView(isSelected: selectedTab.wrappedValue == .clip)
+                    ChatDownloadView(isSelected: selectedTab.wrappedValue == .chat)
+                    ChatRenderView(isSelected: selectedTab.wrappedValue == .render)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                QueuePanel(detailHeight: min(340, geometry.size.height * 0.40))
             }
-            .frame(minHeight: 360, idealHeight: 440)
-
-            QueuePanel()
-                .frame(minHeight: 260, idealHeight: 360)
         }
-        .frame(minWidth: 640, minHeight: 640)
+        .frame(minWidth: 640, minHeight: 480)
     }
 
     private var binaryProblems: [String] {

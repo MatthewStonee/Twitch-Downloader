@@ -41,7 +41,7 @@ Run build + test after every change and fix failures before moving on.
 | Process | `CommandRunner` protocol, `ProcessCommandRunner`, `FakeCommandRunner` (tests) | Streams output line by line as `AsyncThrowingStream`; cancelling the consuming task terminates the CLI and its child ffmpeg. |
 | Queue | `DownloadJob`, `JobQueue` (`@Observable`, MainActor) | In-memory, one job at a time; queued/running/done/failed/cancelled. `onJobFinished` fires once per job that ran. |
 | History | `HistoryEntry`, `HistoryFile` (Core), `HistoryStore` (Queue) | Persistent JSON list of completed + failed jobs. |
-| UI | One tab per feature + queue panel + log panel + `Settings` scene | Native `Form`s; ⌘, Settings, ⌘. cancel. |
+| UI | Four tool buttons + editor + activity drawer + `Settings` scene | SwiftUI on macOS 14. ⌘, opens Settings and ⌘. cancels. |
 
 Concurrency: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`; the test target does not.
 Pure/core types are declared `nonisolated` so tests and background code can call them synchronously.
@@ -97,7 +97,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   `JobQueue.waitUntilIdle()` lets tests await the whole queue; `FakeFileSystem` checks cleanup.
 - UI tests: in UI-test mode `ContentView` never reads `@SceneStorage` (every test starts on VOD).
   Don't launch with `-ApplePersistenceIgnoreState YES`: the SwiftUI `Window` scene then never opens.
-  XCUITest sees SwiftUI's macOS tab buttons as `.tab` elements (`app.tabs["Clip"]`).
+  Select workspace tools by button identifier, for example `app.buttons["tool.clip"]`.
 - UI assertions after typing use `becomes(_:enabled:)` / `becomes(_:endingWith:)` (predicate waits),
   never an instant `isEnabled` read: SwiftUI updates asynchronously and a busy Mac makes instant
   reads flaky.
@@ -129,8 +129,8 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   partial file and no segment cache.
 
 ## Download history
-- Bottom panel has a `Queue | History` switch (`AppEnvironment.bottomPanel`; ⌘Y = Downloads › Show
-  History). Tabs queue jobs through `AppEnvironment.enqueue`, which switches back to Queue.
+- Activity starts collapsed. History and ⌘Y open the drawer to History. The expanded drawer has a
+  `Queue | History` switch. Queuing switches the mode to Queue and preserves the drawer height state.
 - Recorded: **completed and failed** jobs (via `JobQueue.onJobFinished`). Not recorded: cancelled
   jobs, jobs cancelled while queued, jobs interrupted by quitting.
 - File: `~/Library/Application Support/<bundle id>/history.json`, format
@@ -153,9 +153,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.
   Launch argument `-UITestMode` swaps in `StubCommandRunner`, always-found binaries and a throwaway
   UserDefaults suite (used by the XCUITests).
-- Each feature tab uses `FeatureForm` (scrolling grouped `Form` + fixed footer with issues and the
-  Download button) and an `InfoLoader` for "Get Info". Output paths auto-fill from the default
-  folder until the user edits them.
+- Each tool owns its draft for the lifetime of the window. Only the selected `FeatureForm` mounts
+  its controls. Its editor scrolls above a fixed queue action. VOD, Clip and Chat use `InfoLoader`
+  for "Get Info". Output paths auto-fill from the default folder until the user edits them.
 - Settings keys live in `SettingsKey`; views use `@AppStorage`, the queue reads `AppSettings` at job start.
 - Manual run without touching your real Downloads folder: launch the built app with
   `open "<DerivedData>/…/Twitch Downloader.app" --args -outputFolder /some/tmp/dir`

@@ -34,7 +34,7 @@ struct LogPanel: View {
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-                .onChange(of: lines.last) {
+                .onChange(of: lines.last, initial: true) {
                     if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottomLeading) }
                 }
             }
@@ -45,6 +45,7 @@ struct LogPanel: View {
             .controlSize(.small)
             .disabled(lines.isEmpty)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("log.panel")
     }
 }
