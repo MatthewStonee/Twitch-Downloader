@@ -53,14 +53,18 @@ struct QualityPicker: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("Quality").fontWeight(.medium)
+            // A narrow VOD row would otherwise squeeze the label into "Qu/ali/ty": the
+            // picker's width is fixed, so the label was the only part that could give.
+            Text("Quality").fontWeight(.medium).fixedSize()
             Picker("Quality", selection: $selection) {
                 ForEach(choices, id: \.self) { choice in
                     Text(label(for: choice)).tag(choice)
                 }
             }
             .labelsHidden()
-            .frame(width: 168)
+            // Room for the longest name, so the row doesn't shift when the choice changes;
+            // a shorter pop-up stays next to its label instead of centering in the slot.
+            .frame(width: 168, alignment: .leading)
             .accessibilityIdentifier("\(identifier).quality")
         }
     }
