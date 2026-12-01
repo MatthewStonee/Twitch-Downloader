@@ -148,7 +148,12 @@ struct VideoDownloadView: View {
     }
 
     private func download() {
-        guard canDownload, let jobs = validation.value else { return }
+        // Name a VOD and its chat together against what's on disk now (see `validateJobs`).
+        guard canDownload,
+              let jobs = form.validateJobs(durationSeconds: loader.info?.durationSeconds, chat: companionChat,
+                                           collision: environment.settings.collisionPolicy,
+                                           fileExists: JobFiles.live.exists).value
+        else { return }
         let videoTitle = loader.info?.title ?? videoID ?? "VOD"
         // Same titles as the Chat tab uses, so history rows read the same either way.
         let chatTitle = loader.info.map { "\($0.title) (chat)" } ?? "Chat \(videoID ?? "")"

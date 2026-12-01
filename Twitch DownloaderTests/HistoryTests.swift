@@ -195,6 +195,14 @@ struct HistorySearchTests {
     func matchesTitlePathSourceAndError(_ query: String, _ titles: [String]) {
         #expect(HistoryEntry.filter(entries, query: query).map(\.title) == titles)
     }
+
+    /// C8: List keeps selected IDs that the search hides; Delete must not remove those.
+    @Test func onlyVisibleSelectedEntriesCount() {
+        let all = Set(entries.map(\.id))
+        #expect(HistoryEntry.visibleSelection(all, in: entries, query: "breath") == [entries[0].id])
+        #expect(HistoryEntry.visibleSelection(all, in: entries, query: "") == all)
+        #expect(HistoryEntry.visibleSelection([entries[2].id], in: entries, query: "movies").isEmpty)
+    }
 }
 
 // MARK: - Store

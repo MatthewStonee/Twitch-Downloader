@@ -6,17 +6,26 @@ import Foundation
 nonisolated enum OutputPathResolver {
 
     static func resolve(_ url: URL, policy: CollisionPolicy, fileExists: (URL) -> Bool) -> URL {
-        guard policy == .rename, fileExists(url) else { return url }
+        guard policy == .rename else { return url }
+        return firstFree(url) { fileExists($0) }
+    }
 
-        let directory = url.deletingLastPathComponent()
+    /// `url`, else `name (1).ext`, `name (2).ext`, … : the first one `isTaken` rejects.
+    static func firstFree(_ url: URL, isTaken: (URL) -> Bool) -> URL {
+        var candidate = url
+        var n = 0
+        while isTaken(candidate) {
+            n += 1
+            candidate = numbered(url, n)
+        }
+        return candidate
+    }
+
+    /// `name (n).ext`, as the CLI's `--collision Rename` names it.
+    static func numbered(_ url: URL, _ n: Int) -> URL {
         let ext = url.pathExtension
         let base = url.deletingPathExtension().lastPathComponent
-        var n = 1
-        while true {
-            let name = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
-            let candidate = directory.appending(path: name, directoryHint: .notDirectory)
-            if !fileExists(candidate) { return candidate }
-            n += 1
-        }
+        let name = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
+        return url.deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
     }
 }

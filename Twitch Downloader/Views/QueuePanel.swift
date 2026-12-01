@@ -24,9 +24,10 @@ struct QueuePanel: View {
         queue.jobs.first { $0.id == selection } ?? queue.currentJob ?? queue.jobs.last
     }
 
-    /// The first selected history entry that has a saved log (failures only).
+    /// The first selected history entry the search shows that has a saved log (failures only).
     private var logEntry: HistoryEntry? {
-        history.entries.first { historySelection.contains($0.id) && $0.logTail != nil }
+        let visible = HistoryEntry.visibleSelection(historySelection, in: history.entries, query: historyQuery)
+        return history.entries.first { visible.contains($0.id) && $0.logTail != nil }
     }
 
     var body: some View {

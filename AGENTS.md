@@ -98,7 +98,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   queues a `chatdownload` **before** the VOD (it's quick, so it survives cancelling a long VOD),
   with the same id and trim, saved as `<video name> - Chat.<ext>` next to the video
   (`FileNamer.companionChatURL`). The CLI has no combined verb, so these are two ordinary,
-  independent jobs (separate cancel and history entries; no history format change).
+  independent jobs (separate cancel and history entries; no history format change). Under Keep
+  Both, "Add to Queue" numbers the pair together against what's on disk (`Episode (1).mp4` +
+  `Episode (1) - Chat.json`), because the chat finishes first and would otherwise take the plain
+  name next to an older `Episode.mp4`.
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
   `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
 - Out of scope: Twitch login/OAuth, auto-updates, bundling binaries.

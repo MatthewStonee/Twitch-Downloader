@@ -25,7 +25,7 @@ struct HistoryList: View {
                 }
                 .listStyle(.inset)
                 .frame(minHeight: 32)
-                .onDeleteCommand { remove(selection) }
+                .onDeleteCommand { remove(HistoryEntry.visibleSelection(selection, in: history.entries, query: query)) }
                 .accessibilityIdentifier("history.list")
             }
         }

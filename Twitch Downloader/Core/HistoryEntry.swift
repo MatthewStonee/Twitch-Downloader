@@ -40,6 +40,12 @@ nonisolated struct HistoryEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    /// The selected IDs that the search shows. SwiftUI's List keeps selected IDs that the filter
+    /// hides, so acting on the raw selection (Delete) would also hit rows the user can't see.
+    static func visibleSelection(_ selection: Set<ID>, in entries: [HistoryEntry], query: String) -> Set<ID> {
+        selection.intersection(filter(entries, query: query).map(\.id))
+    }
+
     /// Case-insensitive search over title, source, output path and error message.
     static func filter(_ entries: [HistoryEntry], query: String) -> [HistoryEntry] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)

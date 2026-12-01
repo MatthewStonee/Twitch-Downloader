@@ -260,6 +260,29 @@ struct ValidationTests {
                                             trimStart: 60, trimEnd: 75, embedImages: true))
     }
 
+    /// A17: Keep Both renames a taken name when the file moves into place, and the chat finishes
+    /// first, so "Episode - Chat.json" used to sit next to an *older* "Episode.mp4" while the new
+    /// video became "Episode (1).mp4". The pair is named together now.
+    @Test(arguments: [
+        (["/tmp/Episode.mp4"], "/tmp/Episode (1).mp4", "/tmp/Episode (1) - Chat.json"),
+        (["/tmp/Episode - Chat.json"], "/tmp/Episode (1).mp4", "/tmp/Episode (1) - Chat.json"),
+        (["/tmp/Episode.mp4", "/tmp/Episode (1) - Chat.json"], "/tmp/Episode (2).mp4", "/tmp/Episode (2) - Chat.json"),
+        ([], "/tmp/Episode.mp4", "/tmp/Episode - Chat.json"),
+    ])
+    func keepBothNamesTheVideoAndItsChatTogether(_ existing: [String], _ videoPath: String, _ chatPath: String) throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/Episode.mp4")
+        let jobs = try #require(form.validateJobs(chat: CompanionChat(), collision: .rename,
+                                                  fileExists: { existing.contains($0.path(percentEncoded: false)) }).value)
+        #expect(jobs.map { $0.outputURL.path(percentEncoded: false) } == [chatPath, videoPath])
+    }
+
+    @Test func replaceKeepsThePairsNames() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/Episode.mp4")
+        let jobs = try #require(form.validateJobs(chat: CompanionChat(), collision: .overwrite,
+                                                  fileExists: { _ in true }).value)
+        #expect(jobs.map { $0.outputURL.lastPathComponent } == ["Episode - Chat.json", "Episode.mp4"])
+    }
+
     @Test func companionTextChatNeverEmbedsImages() throws {
         let form = VideoForm(input: "1", outputPath: "/tmp/v.mp4")
         let jobs = try #require(form.validateJobs(chat: CompanionChat(format: .txt, embedImages: true)).value)

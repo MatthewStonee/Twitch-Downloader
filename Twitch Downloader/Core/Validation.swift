@@ -72,19 +72,31 @@ nonisolated struct VideoForm: Equatable, Sendable {
     /// Everything "Add to Queue" should queue. With `chat`, the VOD's chat comes first (it's
     /// quick, so it survives cancelling a long VOD), with the same id and trim, saved next to
     /// the video. The CLI has no combined verb, so these are two ordinary jobs.
-    func validateJobs(durationSeconds: Double? = nil, chat: CompanionChat?) -> Validated<[JobOptions]> {
+    ///
+    /// Under Keep Both (`collision: .rename`), a taken name gets a number when the file moves
+    /// into place, and the chat finishes first. So the pair is numbered together here
+    /// ("Episode (1).mp4" + "Episode (1) - Chat.json"); otherwise a new chat could take the plain
+    /// name next to an *older* "Episode.mp4".
+    func validateJobs(durationSeconds: Double? = nil, chat: CompanionChat?,
+                      collision: CollisionPolicy = .overwrite,
+                      fileExists: (URL) -> Bool = { _ in false }) -> Validated<[JobOptions]> {
         let validated = validate(durationSeconds: durationSeconds)
-        guard case .valid(let options) = validated, case .video(let video) = options else {
+        guard case .valid(let options) = validated, case .video(var video) = options else {
             return .invalid(validated.issues)
         }
         guard let chat else { return .valid([options]) }
+        if collision == .rename {
+            video.outputURL = OutputPathResolver.firstFree(video.outputURL) {
+                fileExists($0) || fileExists(FileNamer.companionChatURL(for: $0, format: chat.format))
+            }
+        }
         let chatOptions = ChatDownloadOptions(
             id: video.videoID,
             outputURL: FileNamer.companionChatURL(for: video.outputURL, format: chat.format),
             trimStart: video.trimStart, trimEnd: video.trimEnd,
             embedImages: chat.embedImages && chat.format != .txt
         )
-        return .valid([.chatDownload(chatOptions), options])
+        return .valid([.chatDownload(chatOptions), .video(video)])
     }
 }
 
