@@ -34,6 +34,10 @@ final class FakeCommandRunner: CommandRunner, @unchecked Sendable {
         self.init(scripts)
     }
 
+    /// Called for every run before its script plays, e.g. to create the `--output` file like
+    /// the real CLI does.
+    var onRun: (@Sendable (CommandRequest) -> Void)?
+
     var requests: [CommandRequest] { lock.withLock { _requests } }
     /// Streams the consumer cancelled (task cancellation rather than `terminate`).
     var cancellations: Int { lock.withLock { _cancellations } }
@@ -45,6 +49,7 @@ final class FakeCommandRunner: CommandRunner, @unchecked Sendable {
             _requests.append(request)
             return scripts.isEmpty ? .events([.exited(0)]) : scripts.removeFirst()
         }
+        if case .failure = script {} else { onRun?(request) }
         return AsyncThrowingStream { continuation in
             switch script {
             case .events(let events):

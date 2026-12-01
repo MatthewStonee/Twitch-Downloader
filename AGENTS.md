@@ -76,8 +76,18 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   media doesn't offer falls back to the default, then Best. Audio only on the VOD tab saves `.m4a`.
   The CLI picks video vs audio from the VOD extension (`.m4a` is always audio), so the form requires
   `.m4a` exactly for Audio only and `.mp4` otherwise, and a quality change swaps the extension.
-- Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start
-  and also follows the CLI's `'<old>' will be renamed to '<new>'` message.
+- **Staged outputs** (`JobQueue`, `FileNamer.stagingURL`): the CLI never writes the real file. It
+  gets `--output <folder>/<name>.partial-<job id>.<ext>` (same folder and extension, no `"`) and
+  `--collision Overwrite` for that job-owned name. Only after a successful run does the file move
+  into place, applying the collision policy then: Rename ("Keep both", the default) picks a free
+  `name (1).ext`; Overwrite ("Replace it") swaps the original out with one rename. Why: the CLI
+  truncates its output file as soon as it starts (so Replace lost the original on any cancel or
+  failure), and it pastes paths into an FFmpeg argument string where a `"` (common in titles)
+  split the path and wrote to, or overwrote, a different file. A `"` in the destination *folder*
+  is still rejected by validation. The CLI's `'<old>' will be renamed to '<new>'` message is still
+  followed. "Copy Command" shows the real path and the user's policy, not the staging file.
+- An exit code of 0 with a missing or empty file is a failure: chat render exits 0 even when FFmpeg
+  failed.
 - `--banner=false` is always passed.
 - Download threads setting (1–16, default 4 = the CLI default; the Windows GUI allows 1–20): read at
   job start into `JobContext.downloadThreads` and passed as `--threads` to `videodownload` and
@@ -137,8 +147,11 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<pid>/<job id>` (`JobTempFolders`);
     that folder is deleted when the job ends (any outcome). Other verbs keep the CLI's shared
     cache (emotes/badges are reused).
-  - On cancel, the output file is deleted **only if it didn't exist when the job started**
-    (never touches a pre-existing file). Failed jobs keep their output for inspection.
+  - On cancel, only the job's staging file is deleted; nothing at the destination is ever touched
+    (a file there before the job, or one another app put there meanwhile). Failed jobs keep a
+    non-empty partial for inspection as `<name> (incomplete).<ext>` (Keep Both naming, so it
+    replaces nothing); an empty one is deleted. A crash or force quit can leave a visible
+    `*.partial-*` file in the destination folder.
   - Quitting: macOS does not kill child processes when an app exits. `AppDelegate` asks for
     confirmation while a job runs, then `JobQueue.cancelAllForTermination()` calls
     `runner.terminateAll(timeout: 3)`: SIGTERM to every tree the runner started (downloads *and*

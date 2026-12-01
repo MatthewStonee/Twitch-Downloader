@@ -208,6 +208,13 @@ nonisolated enum Validation {
             issues.append(.init(field: .output, message: "The output file must end in \(list)."))
             return nil
         }
+        // The CLI writes a staging file in this folder and pastes its path into an FFmpeg
+        // argument string, where a `"` splits it. A `"` in the file name is fine: the CLI never
+        // sees the real name (see `JobQueue`).
+        guard !url.deletingLastPathComponent().path(percentEncoded: false).contains("\"") else {
+            issues.append(.init(field: .output, message: "The folder's path can't contain double quotes (\")."))
+            return nil
+        }
         return url
     }
 

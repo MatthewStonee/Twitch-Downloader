@@ -27,9 +27,13 @@ final class DownloadJob: Identifiable {
     let id = UUID()
     let title: String
     let options: JobOptions
-    /// The real output file. Resolved at start (collision policy) and updated if the
-    /// CLI reports a rename.
+    /// Where the file goes: the path from the form while the job runs; once it ends, the real
+    /// file (a Keep Both rename like " (1)" included) or, after a failure, the kept
+    /// "(incomplete)" file. The CLI itself writes to a staging file (see `JobQueue`).
     var outputURL: URL
+    /// The file the CLI says it wrote instead of the one it was given
+    /// (`'<old>' will be renamed to '<new>'`).
+    @ObservationIgnored private(set) var cliRenamedOutput: URL?
     private(set) var finishedAt: Date?
     private(set) var status: Status = .queued {
         didSet { if status.isFinished { finishedAt = Date() } }
@@ -148,7 +152,7 @@ final class DownloadJob: Identifiable {
         case .crash(let firstLine):
             if crashLine == nil { crashLine = firstLine }
         case .renamed(let path):
-            outputURL = URL(fileURLWithPath: path)
+            cliRenamedOutput = URL(fileURLWithPath: path)
         case .info, .warning, .verbose, .ffmpeg, .other:
             break
         }

@@ -16,15 +16,41 @@ nonisolated enum FileNamer {
             .replacingOccurrences(of: ":", with: "-")
         text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         while text.hasPrefix(".") { text.removeFirst() }
-        if text.utf16.count > maxUTF16Length {
-            var cut = ""
-            for character in text {
-                guard cut.utf16.count + character.utf16.count <= maxUTF16Length else { break }
-                cut.append(character)
-            }
-            text = cut.trimmingCharacters(in: .whitespaces)
-        }
+        text = truncated(text, maxUTF16Length: maxUTF16Length).trimmingCharacters(in: .whitespaces)
         return text.isEmpty ? "Untitled" : text
+    }
+
+    /// The longest prefix of whole Characters that fits in `maxUTF16Length` UTF-16 units.
+    static func truncated(_ text: String, maxUTF16Length: Int) -> String {
+        guard text.utf16.count > maxUTF16Length else { return text }
+        var cut = ""
+        for character in text {
+            guard cut.utf16.count + character.utf16.count <= maxUTF16Length else { break }
+            cut.append(character)
+        }
+        return cut
+    }
+
+    /// Where the CLI writes before the file moves to `destination` (see `JobQueue`): the same
+    /// folder, so the move is a rename on one volume; a name unique to the job; the same
+    /// extension, because the CLI picks the format from it; and no `"`, because the CLI pastes
+    /// paths into an FFmpeg argument string where a `"` splits the path.
+    /// "XBOX - Match "Final".mp4" → "XBOX - Match 'Final'.partial-1a2b3c4d.mp4".
+    static func stagingURL(for destination: URL, jobID: UUID) -> URL {
+        let ext = destination.pathExtension
+        let tag = ".partial-" + jobID.uuidString.prefix(8).lowercased()
+        let base = destination.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "\"", with: "'")
+        // A name the user typed may already be close to the 255-unit limit.
+        let room = 255 - tag.utf16.count - ext.utf16.count - 1
+        return destination.deletingLastPathComponent()
+            .appending(path: "\(truncated(base, maxUTF16Length: room))\(tag).\(ext)", directoryHint: .notDirectory)
+    }
+
+    /// Where a failed job's partial output is kept: "<name> (incomplete).<ext>".
+    static func incompleteURL(for destination: URL) -> URL {
+        let base = destination.deletingPathExtension().lastPathComponent
+        return destination.deletingLastPathComponent()
+            .appending(path: "\(base) (incomplete).\(destination.pathExtension)", directoryHint: .notDirectory)
     }
 
     /// Control and format characters (Cc, Cf: newlines, bidi overrides, soft hyphens) become

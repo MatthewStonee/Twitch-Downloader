@@ -10,12 +10,19 @@ struct JobQueueTests {
 
     func makeQueue(_ runner: FakeCommandRunner, collision: CollisionPolicy = .rename,
                    existing: Set<String> = []) -> JobQueue {
-        JobQueue(
-            runner: runner,
-            makeContext: { [cli, ffmpeg] _ in JobContext(cliURL: cli, ffmpegURL: ffmpeg, collision: collision) },
-            fileExists: { existing.contains($0.path(percentEncoded: false)) },
-            prepareDirectory: { _ in }
-        )
+        makeQueue(runner, fs: FakeFileSystem(files: existing), collision: collision, tempRoot: nil)
+    }
+
+    /// Like the real CLI: the file it was told to write (`--output`) exists once it has run.
+    func cliWritesOutput(_ runner: FakeCommandRunner, into fs: FakeFileSystem) {
+        runner.onRun = { request in
+            if let flag = request.arguments.firstIndex(of: "--output") { fs.add(request.arguments[flag + 1]) }
+        }
+    }
+
+    nonisolated func outputArgument(_ request: CommandRequest?) -> String? {
+        guard let request, let flag = request.arguments.firstIndex(of: "--output") else { return nil }
+        return request.arguments[flag + 1]
     }
 
     func clip(_ name: String = "clip.mp4") -> JobOptions {
@@ -56,8 +63,7 @@ struct JobQueueTests {
             makeContext: { [cli, ffmpeg] _ in
                 JobContext(cliURL: cli, ffmpegURL: ffmpeg, collision: .rename, downloadThreads: 8)
             },
-            fileExists: { _ in false },
-            prepareDirectory: { _ in }
+            files: FakeFileSystem().jobFiles
         )
         let vod = queue.enqueue(.video(VideoDownloadOptions(videoID: "1", outputURL: URL(fileURLWithPath: "/tmp/v.mp4"))),
                                 title: "VOD")
@@ -145,7 +151,7 @@ struct JobQueueTests {
         let runner = FakeCommandRunner()
         let queue = JobQueue(runner: runner,
                              makeContext: { _ in throw JobSetupError(message: "TwitchDownloaderCLI not found.") },
-                             prepareDirectory: { _ in })
+                             files: FakeFileSystem().jobFiles)
         let job = queue.enqueue(clip(), title: "x")
         await queue.waitUntilIdle()
         #expect(job.status == .failed("TwitchDownloaderCLI not found."))
@@ -208,7 +214,7 @@ struct JobQueueTests {
     @Test func cancelBeforeSetupLaunchesNothing() async {
         let runner = FakeCommandRunner()
         let queue = JobQueue(runner: runner, makeContext: { _ in throw JobSetupError(message: "CLI missing") },
-                             fileExists: { _ in false }, prepareDirectory: { _ in })
+                             files: FakeFileSystem().jobFiles)
         var finished: [DownloadJob.Status] = []
         queue.onJobFinished = { finished.append($0.status) }
         let job = queue.enqueue(clip(), title: "x")
@@ -303,7 +309,9 @@ struct JobQueueTests {
         #expect(jobs[0].status == .done)
         #expect(jobs[1].status == .failed("TwitchDownloaderCLI exited with code 1."))
         #expect(jobs[2].status == .done)
-        #expect(runner.requests.map { $0.arguments[4] } == ["/tmp/out/a.mp4", "/tmp/out/b.mp4", "/tmp/out/c.mp4"])
+        #expect(runner.requests.map { outputArgument($0)?.hasPrefix("/tmp/out/") == true } == [true, true, true])
+        #expect(runner.requests.map { URL(fileURLWithPath: outputArgument($0) ?? "").lastPathComponent.prefix(10) }
+                == ["a.partial-", "b.partial-", "c.partial-"])
     }
 
     @Test func clearFinishedKeepsQueuedAndRunning() async {
@@ -327,46 +335,71 @@ struct JobQueueTests {
 
     // MARK: Output path
 
-    @Test func renamePolicyPicksAFreeName() async throws {
+    @Test func renamePolicyPicksAFreeNameWhenTheFileMovesIntoPlace() async throws {
+        let fs = FakeFileSystem(files: ["/tmp/out/clip.mp4"])
         let runner = FakeCommandRunner(.events([.exited(0)]))
-        let queue = makeQueue(runner, collision: .rename, existing: ["/tmp/out/clip.mp4"])
+        let queue = makeQueue(runner, fs: fs, collision: .rename)
         let job = queue.enqueue(clip(), title: "x")
         await queue.waitUntilIdle()
+
+        #expect(job.status == .done)
         #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/clip (1).mp4")
         let args = try #require(runner.requests.first?.arguments)
-        #expect(args.contains(["--output", "/tmp/out/clip (1).mp4"]))
-        #expect(args.contains(["--collision", "Rename"]))
+        #expect(args.contains(["--collision", "Overwrite"]), "the staging name is the job's own")
+        #expect(fs.replaced.isEmpty && !fs.removed.contains("/tmp/out/clip.mp4"))
+        // Copy Command shows the real name and the user's policy, not the staging file.
+        #expect(job.commandLine?.contains("--output /tmp/out/clip.mp4") == true)
+        #expect(job.commandLine?.contains("--collision Rename") == true)
     }
 
-    @Test func overwritePolicyKeepsTheName() async throws {
+    @Test func overwritePolicyReplacesTheFileOnlyOnSuccess() async throws {
+        let fs = FakeFileSystem(files: ["/tmp/out/clip.mp4"])
         let runner = FakeCommandRunner(.events([.exited(0)]))
-        let queue = makeQueue(runner, collision: .overwrite, existing: ["/tmp/out/clip.mp4"])
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(clip(), title: "x")
+        await queue.waitUntilIdle()
+
+        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/clip.mp4")
+        #expect(fs.replaced == ["/tmp/out/clip.mp4"])
+        #expect(fs.files == ["/tmp/out/clip.mp4"], "no staging file left behind")
+    }
+
+    @Test func cliReportedRenameIsTheFileThatMovesIntoPlace() async throws {
+        let fs = FakeFileSystem(files: ["/tmp/td-fixtures/clip (1).mp4"])
+        let runner = FakeCommandRunner(.events(try Fixture.events("clipdownload-rename")))
+        let queue = makeQueue(runner, fs: fs)
         let job = queue.enqueue(clip(), title: "x")
         await queue.waitUntilIdle()
         #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/clip.mp4")
-        #expect(try #require(runner.requests.first).arguments.contains(["--collision", "Overwrite"]))
+        #expect(fs.moved == ["/tmp/td-fixtures/clip (1).mp4 → /tmp/out/clip.mp4"])
     }
 
-    @Test func cliReportedRenameUpdatesOutput() async throws {
-        let runner = FakeCommandRunner(.events(try Fixture.events("clipdownload-rename")))
-        let queue = makeQueue(runner)
-        let job = queue.enqueue(clip(), title: "x")
+    /// A1: the CLI pastes `--output` into an FFmpeg argument string, where a `"` from a title
+    /// split the path. It only ever sees the staging name now.
+    @Test func doubleQuotesInTheNameNeverReachTheCLI() async throws {
+        let fs = FakeFileSystem(files: ["/tmp/out/Match Final.mp4"])
+        let runner = FakeCommandRunner(.events([.exited(0)]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(clip(#"Match "Final".mp4"#), title: "x")
         await queue.waitUntilIdle()
-        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/td-fixtures/clip (1).mp4")
+
+        let output = try #require(outputArgument(runner.requests.first))
+        #expect(!output.contains("\""))
+        #expect(job.outputURL.path(percentEncoded: false) == #"/tmp/out/Match "Final".mp4"#)
+        #expect(fs.files.contains("/tmp/out/Match Final.mp4"), "the look-alike file is untouched")
     }
 
     // MARK: Cleanup
 
     func makeQueue(_ runner: FakeCommandRunner, fs: FakeFileSystem, collision: CollisionPolicy = .rename,
-                   tempRoot: URL? = URL(fileURLWithPath: "/tmp/jobs")) -> JobQueue {
-        JobQueue(
+                   tempRoot: URL? = URL(fileURLWithPath: "/tmp/jobs"), cliWrites: Bool = true) -> JobQueue {
+        if cliWrites { cliWritesOutput(runner, into: fs) }
+        return JobQueue(
             runner: runner,
             makeContext: { [cli, ffmpeg] _ in
                 JobContext(cliURL: cli, ffmpegURL: ffmpeg, collision: collision, jobTempRoot: tempRoot)
             },
-            fileExists: fs.exists,
-            prepareDirectory: fs.createDirectory,
-            removeItem: fs.remove
+            files: fs.jobFiles
         )
     }
 
@@ -400,62 +433,122 @@ struct JobQueueTests {
         #expect(runner.requests.allSatisfy { !$0.arguments.contains("--temp-path") })
     }
 
-    @Test func cancelDeletesThePartialFileItCreated() async {
-        let fs = FakeFileSystem()
+    func staging(of runner: FakeCommandRunner) -> String {
+        outputArgument(runner.requests.first) ?? "<no request>"
+    }
+
+    @Test func cancelDeletesOnlyTheStagingFile() async {
+        // A file already at the destination (Keep Both) must survive a cancel.
+        let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
         let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Finalizing Video 0% [4/4]")]))
         let queue = makeQueue(runner, fs: fs)
         let job = queue.enqueue(vod(), title: "VOD")
         #expect(await eventually { job.statusText.hasPrefix("Finalizing") })
-        fs.add("/tmp/out/vod.mp4") // ffmpeg started writing the output
 
         queue.cancel(job)
         await queue.waitUntilIdle()
 
         #expect(job.status == .cancelled)
-        #expect(fs.removed.contains("/tmp/out/vod.mp4"))
-        #expect(job.log.contains { $0.text.hasPrefix("Removed the partial file /tmp/out/vod.mp4") })
+        #expect(fs.removed.contains(staging(of: runner)))
+        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(job.log.contains { $0.text == "Removed the partial file." })
         #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/") }, "segment cache is removed on cancel too")
+        #expect(fs.files == ["/tmp/out/vod.mp4"])
     }
 
-    @Test func cancelNeverDeletesAFileThatExistedBefore() async {
+    /// A3: the CLI truncates its output file as soon as it starts, so under Replace the
+    /// original used to be gone before anything was downloaded.
+    @Test func cancelUnderReplaceKeepsTheOriginal() async {
         let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
-        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 5% [2/4]")]))
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Fetching Video Info [1/4]")]))
         let queue = makeQueue(runner, fs: fs, collision: .overwrite)
         let job = queue.enqueue(vod(), title: "VOD")
-        #expect(await eventually { job.progress == 0.05 })
+        #expect(await eventually { job.statusText.hasPrefix("Fetching") })
+        #expect(staging(of: runner) != "/tmp/out/vod.mp4", "the CLI never opens the original")
 
         queue.cancel(job)
         await queue.waitUntilIdle()
 
         #expect(job.status == .cancelled)
-        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(fs.replaced.isEmpty)
+        #expect(fs.files == ["/tmp/out/vod.mp4"])
+    }
+
+    /// A2: a file that appears at the destination while the job runs isn't the job's to delete.
+    @Test func aFileThatAppearsAtTheDestinationMidJobIsLeftAlone() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 3% [2/4]")]), .runUntilExit([]))
+        let queue = makeQueue(runner, fs: fs)
+        let cancelled = queue.enqueue(vod(), title: "cancelled")
+        #expect(await eventually { cancelled.progress == 0.03 })
+        fs.add("/tmp/out/vod.mp4") // another app put a file there
+        queue.cancel(cancelled)
+        await queue.waitUntilIdle()
+        #expect(fs.files == ["/tmp/out/vod.mp4"])
+
+        // And a job that succeeds while it's there doesn't overwrite it under Keep Both.
+        let finished = queue.enqueue(vod(), title: "finished")
+        #expect(await eventually { runner.requests.count == 2 })
+        runner.exit(0)
+        await queue.waitUntilIdle()
+        #expect(finished.outputURL.path(percentEncoded: false) == "/tmp/out/vod (1).mp4")
+        #expect(fs.files == ["/tmp/out/vod (1).mp4", "/tmp/out/vod.mp4"])
     }
 
     @Test func terminationCleansUpSynchronously() async {
-        let fs = FakeFileSystem()
+        let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
         let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 3% [2/4]")]))
         let queue = makeQueue(runner, fs: fs)
         let job = queue.enqueue(vod(), title: "VOD")
         #expect(await eventually { job.progress == 0.03 })
-        fs.add("/tmp/out/vod.mp4")
 
         queue.cancelAllForTermination()
         // No awaiting: the app is about to exit, so the processes must already be stopped
         // and the cleanup done.
         #expect(runner.terminateAllCalls == 1)
-        #expect(fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(fs.removed.contains(staging(of: runner)))
+        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
         #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
         await queue.waitUntilIdle()
     }
 
-    @Test func failedJobsKeepTheirOutput() async throws {
+    @Test func failedJobsKeepTheirPartialAsIncomplete() async throws {
+        let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
+        let runner = FakeCommandRunner(.events([.exited(1)]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(vod(), title: "VOD")
+        await queue.waitUntilIdle()
+
+        guard case .failed = job.status else { Issue.record("expected failure"); return }
+        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/vod (incomplete).mp4")
+        #expect(fs.files == ["/tmp/out/vod (incomplete).mp4", "/tmp/out/vod.mp4"], "the original is untouched, even under Replace")
+        #expect(job.log.contains { $0.text == "Kept the incomplete file as /tmp/out/vod (incomplete).mp4." })
+    }
+
+    @Test func failedJobsWithAnEmptyFileLeaveNothing() async throws {
         let fs = FakeFileSystem()
         let runner = FakeCommandRunner(.events([.exited(1)]))
-        let queue = makeQueue(runner, fs: fs)
+        let queue = makeQueue(runner, fs: fs, cliWrites: false)
+        runner.onRun = { request in fs.add(self.outputArgument(request) ?? "", size: 0) }
         let job = queue.enqueue(vod(), title: "VOD")
-        fs.add("/tmp/out/vod.mp4")
         await queue.waitUntilIdle()
-        guard case .failed = job.status else { Issue.record("expected failure"); return }
-        #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
+        #expect(fs.files.isEmpty)
+        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/vod.mp4")
+    }
+
+    /// A9: chat render exits 0 even when FFmpeg failed, so success needs a non-empty file.
+    @Test func successWithoutAFileIsAFailure() async throws {
+        for size in [nil, 0] as [Int?] {
+            let fs = FakeFileSystem()
+            let runner = FakeCommandRunner(.events([.stdout("[STATUS] - Rendering Video 100%"), .exited(0)]))
+            let queue = makeQueue(runner, fs: fs, cliWrites: false)
+            if let size { runner.onRun = { request in fs.add(self.outputArgument(request) ?? "", size: size) } }
+            let job = queue.enqueue(.chatRender(ChatRenderOptions(inputURL: URL(fileURLWithPath: "/tmp/c.json"),
+                                                                 outputURL: URL(fileURLWithPath: "/tmp/out/r.mp4"))),
+                                    title: "Render")
+            await queue.waitUntilIdle()
+            #expect(job.status == .failed("TwitchDownloaderCLI reported success but didn't write r.mp4."))
+            #expect(fs.files.isEmpty)
+        }
     }
 }

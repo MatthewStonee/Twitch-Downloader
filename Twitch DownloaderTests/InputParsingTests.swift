@@ -160,6 +160,13 @@ struct ValidationTests {
         #expect(options.outputURL.path(percentEncoded: false).hasPrefix(NSHomeDirectory()))
     }
 
+    /// The CLI only ever sees the staging file, named after the destination folder.
+    @Test func quotesAreFineInTheNameButNotInTheFolder() {
+        #expect(ClipForm(input: "SomeClipSlug", outputPath: #"/tmp/Match "Final".mp4"#).validate().isValid)
+        #expect(ClipForm(input: "SomeClipSlug", outputPath: #"/tmp/My "Clips"/a.mp4"#).validate().issues
+                == [ValidationIssue(field: .output, message: #"The folder's path can't contain double quotes (")."#)])
+    }
+
     // MARK: VOD + trim
 
     @Test func validVODWithTrim() throws {
@@ -368,6 +375,25 @@ struct FileNamerTests {
     ])
     func swapsExtensions(_ path: String, _ ext: String, _ expected: String) {
         #expect(FileNamer.replacingExtension(of: path, with: ext) == expected)
+    }
+
+    @Test func stagingNameIsTheJobsOwnWithTheSameExtensionAndNoQuotes() throws {
+        let id = try #require(UUID(uuidString: "1A2B3C4D-0000-0000-0000-000000000000"))
+        let staging = FileNamer.stagingURL(for: URL(fileURLWithPath: #"/Users/me/Movies/XBOX - Match "Final".mp4"#), jobID: id)
+        #expect(staging.path(percentEncoded: false) == "/Users/me/Movies/XBOX - Match 'Final'.partial-1a2b3c4d.mp4")
+        #expect(staging.pathExtension == "mp4", "the CLI picks the format from the extension")
+    }
+
+    @Test func stagingNameFitsEvenForAMaximalName() {
+        let name = String(repeating: "a", count: 251) + ".m4a" // 255 UTF-16 units, the limit
+        let staging = FileNamer.stagingURL(for: URL(fileURLWithPath: "/tmp/" + name), jobID: UUID())
+        #expect(staging.lastPathComponent.utf16.count <= 255)
+        #expect(staging.pathExtension == "m4a")
+    }
+
+    @Test func incompleteNameKeepsTheExtension() {
+        #expect(FileNamer.incompleteURL(for: URL(fileURLWithPath: "/tmp/E3 (1).mp4")).path(percentEncoded: false)
+                == "/tmp/E3 (1) (incomplete).mp4")
     }
 
     @Test func baseNameUsesChannelAndTitle() {

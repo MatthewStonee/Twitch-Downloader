@@ -33,30 +33,19 @@ final class JobQueue {
     @ObservationIgnored private var currentRequestID: UUID?
     /// What the running job would clean up after a cancel; used when the app quits, because
     /// the async cleanup after the cancel never gets to run then.
-    @ObservationIgnored private var activeCleanup: (job: DownloadJob, outputExisted: Bool, temp: URL?)?
+    @ObservationIgnored private var activeCleanup: (job: DownloadJob, staging: URL, temp: URL?)?
     @ObservationIgnored private let runner: any CommandRunner
     @ObservationIgnored private let makeContext: (JobOptions) throws -> JobContext
-    @ObservationIgnored private let fileExists: (URL) -> Bool
-    @ObservationIgnored private let prepareDirectory: (URL) throws -> Void
-    @ObservationIgnored private let removeItem: (URL) throws -> Void
+    @ObservationIgnored private let files: JobFiles
 
     /// - Parameters:
     ///   - makeContext: resolves binaries and settings when a job starts (so Settings
     ///     changes apply to queued jobs). Throw `JobSetupError` to fail the job.
-    init(
-        runner: any CommandRunner,
-        makeContext: @escaping (JobOptions) throws -> JobContext,
-        fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) },
-        prepareDirectory: @escaping (URL) throws -> Void = {
-            try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
-        },
-        removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
-    ) {
+    init(runner: any CommandRunner, makeContext: @escaping (JobOptions) throws -> JobContext,
+         files: JobFiles = .live) {
         self.runner = runner
         self.makeContext = makeContext
-        self.fileExists = fileExists
-        self.prepareDirectory = prepareDirectory
-        self.removeItem = removeItem
+        self.files = files
     }
 
     var isBusy: Bool { currentJob != nil }
@@ -111,8 +100,9 @@ final class JobQueue {
         // suspended inside the stream's `next()`, and quitting can't wait for it to get there.
         runner.terminateAll(timeout: timeout)
         guard let cleanup else { return }
-        if let temp = cleanup.temp { try? removeItem(temp) }
-        if !cleanup.outputExisted, fileExists(cleanup.job.outputURL) { try? removeItem(cleanup.job.outputURL) }
+        if let temp = cleanup.temp { try? files.remove(temp) }
+        let written = cleanup.job.cliRenamedOutput ?? cleanup.staging
+        if files.exists(written) { try? files.remove(written) }
     }
 
     func remove(_ job: DownloadJob) {
@@ -160,48 +150,51 @@ final class JobQueue {
             return
         }
 
-        let output = OutputPathResolver.resolve(job.options.outputURL, policy: context.collision, fileExists: fileExists)
-        job.outputURL = output
+        // The CLI writes to a staging file of this job's own, next to the destination, and the
+        // file moves to its real name only once the CLI succeeds. So a cancel or failure never
+        // touches a file at the destination (Replace swaps the original out only on success),
+        // and the CLI never sees the real name: it pastes paths into an FFmpeg argument string,
+        // where a `"` from a title split the path and wrote (or overwrote) a different file.
+        let destination = job.options.outputURL
         do {
-            try prepareDirectory(output.deletingLastPathComponent())
+            try files.createDirectory(destination.deletingLastPathComponent())
         } catch {
             job.markFailed("Couldn't create the output folder: \(error.localizedDescription)")
             return
         }
-
-        // Remember whether the output already existed, so a cancel only ever deletes a
-        // partial file this job created.
-        let outputExisted = fileExists(output)
+        let staging = FileNamer.stagingURL(for: destination, jobID: job.id)
 
         // VOD segments can be gigabytes; give the CLI a per-job cache we always delete,
         // because a cancelled (killed) CLI never cleans up its own.
         var jobTemp: URL?
         if case .video = job.options, let root = context.jobTempRoot {
             let dir = root.appending(path: job.id.uuidString, directoryHint: .isDirectory)
-            if (try? prepareDirectory(dir)) != nil { jobTemp = dir }
+            if (try? files.createDirectory(dir)) != nil { jobTemp = dir }
         }
-        activeCleanup = (job, outputExisted, jobTemp)
+        activeCleanup = (job, staging, jobTemp)
         defer {
             activeCleanup = nil
-            if let jobTemp { try? removeItem(jobTemp) }
+            if let jobTemp { try? files.remove(jobTemp) }
         }
 
-        let request = CommandRequest(
-            executableURL: context.cliURL,
-            arguments: CLIArgumentBuilder.arguments(
-                for: job.options.withOutputURL(output),
-                ffmpegURL: job.options.needsFFmpeg ? context.ffmpegURL : nil,
-                collision: context.collision,
-                tempDirectory: jobTemp,
-                threads: context.downloadThreads
-            ),
-            workingDirectory: context.workingDirectory
-        )
-        job.recordCommand(request)
+        let ffmpeg = job.options.needsFFmpeg ? context.ffmpegURL : nil
+        func arguments(output: URL, collision: CollisionPolicy) -> [String] {
+            CLIArgumentBuilder.arguments(for: job.options.withOutputURL(output), ffmpegURL: ffmpeg, collision: collision,
+                                         tempDirectory: jobTemp, threads: context.downloadThreads)
+        }
+        // The staging name is this job's own, so Overwrite is always right for it; the user's
+        // policy applies when the file moves into place.
+        let request = CommandRequest(executableURL: context.cliURL,
+                                     arguments: arguments(output: staging, collision: .overwrite),
+                                     workingDirectory: context.workingDirectory)
+        // "Copy Command" shows what someone would run by hand: the real name and their policy.
+        job.recordCommand(CommandRequest(executableURL: context.cliURL,
+                                         arguments: arguments(output: destination, collision: context.collision)))
 
         currentRequestID = request.id
         defer { currentRequestID = nil }
         var exitCode: Int32?
+        var runError: Error?
         do {
             for try await event in runner.run(request) {
                 switch event {
@@ -211,23 +204,80 @@ final class JobQueue {
                 }
             }
         } catch {
-            if !job.cancelRequested {
-                job.markFailed(error.localizedDescription)
-                return
-            }
+            runError = error
         }
 
+        let written = job.cliRenamedOutput ?? staging
         if exitCode == 0 {
             // Finished on its own: the CLI exits 143 on SIGTERM, so 0 means the download was
             // complete even if a cancel arrived while its last output was still draining.
-            job.finish(exitCode: 0)
+            finishSucceeded(job, written: written, destination: destination, policy: context.collision)
         } else if job.cancelRequested || Task.isCancelled {
-            if !outputExisted, fileExists(job.outputURL), (try? removeItem(job.outputURL)) != nil {
-                job.note("Removed the partial file \(job.outputURL.path(percentEncoded: false)).")
+            if files.exists(written), (try? files.remove(written)) != nil {
+                job.note("Removed the partial file.")
             }
             job.markCancelled()
         } else {
-            job.finish(exitCode: exitCode)
+            keepIncomplete(job, written: written, destination: destination)
+            if let runError {
+                job.markFailed(runError.localizedDescription)
+            } else {
+                job.finish(exitCode: exitCode)
+            }
+        }
+    }
+
+    /// Moves a finished download into place. The CLI can exit 0 without writing anything
+    /// (chat render ignores FFmpeg's exit status), so an empty or missing file is a failure.
+    private func finishSucceeded(_ job: DownloadJob, written: URL, destination: URL, policy: CollisionPolicy) {
+        guard let size = files.size(written), size > 0 else {
+            if files.exists(written) { try? files.remove(written) }
+            job.markFailed("TwitchDownloaderCLI reported success but didn't write \(destination.lastPathComponent).")
+            return
+        }
+        do {
+            job.outputURL = try place(written, at: destination, policy: policy)
+            job.finish(exitCode: 0)
+        } catch {
+            job.outputURL = written
+            job.markFailed("Downloaded, but couldn't move it into place (\(error.localizedDescription)). "
+                + "It's at \(written.path(percentEncoded: false)).")
+        }
+    }
+
+    /// Keep Both picks a free name now (" (1)"); Replace swaps the existing file out only now.
+    private func place(_ file: URL, at destination: URL, policy: CollisionPolicy) throws -> URL {
+        if policy == .overwrite, files.exists(destination) {
+            try files.replace(destination, file)
+            return destination
+        }
+        var target = OutputPathResolver.resolve(destination, policy: .rename, fileExists: files.exists)
+        do {
+            try files.move(file, target)
+        } catch {
+            // Something took the name between the check and the move: pick again, once.
+            guard files.exists(target) else { throw error }
+            target = OutputPathResolver.resolve(destination, policy: .rename, fileExists: files.exists)
+            try files.move(file, target)
+        }
+        return target
+    }
+
+    /// A failed job keeps what the CLI wrote, for inspection, as "<name> (incomplete).<ext>"
+    /// (Keep Both naming, so it never replaces anything). Nothing worth keeping is deleted.
+    private func keepIncomplete(_ job: DownloadJob, written: URL, destination: URL) {
+        guard files.exists(written) else { return }
+        guard let size = files.size(written), size > 0 else {
+            try? files.remove(written)
+            return
+        }
+        let target = OutputPathResolver.resolve(FileNamer.incompleteURL(for: destination), policy: .rename,
+                                                fileExists: files.exists)
+        if (try? files.move(written, target)) != nil {
+            job.outputURL = target
+            job.note("Kept the incomplete file as \(target.path(percentEncoded: false)).")
+        } else {
+            job.outputURL = written
         }
     }
 }
