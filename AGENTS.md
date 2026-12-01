@@ -123,17 +123,20 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
   previous log line, so the log panel shows one line per phase.
 - A killed CLI never cleans up after itself, so the queue does:
-  - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<job id>`; that folder is deleted when
-    the job ends (any outcome). Other verbs keep the CLI's shared cache (emotes/badges are reused).
+  - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<pid>/<job id>` (`JobTempFolders`);
+    that folder is deleted when the job ends (any outcome). Other verbs keep the CLI's shared
+    cache (emotes/badges are reused).
   - On cancel, the output file is deleted **only if it didn't exist when the job started**
     (never touches a pre-existing file). Failed jobs keep their output for inspection.
   - Quitting: macOS does not kill child processes when an app exits. `AppDelegate` asks for
     confirmation while a job runs, then `JobQueue.cancelAllForTermination()` sends SIGTERM and
     deletes the running job's segment cache and partial output **synchronously** (the async
     post-cancel cleanup never runs during termination).
-  - At launch, `AppEnvironment.live()` deletes `$TMPDIR/TwitchDownloaderJobs` (the queue is
-    in-memory, so anything there is from a crash or force quit). Note the unit-test host is the
-    app itself, so this sweep also runs during `xcodebuild test`.
+  - At launch, `AppEnvironment.live()` runs `JobTempFolders.sweep()`: it deletes `<pid>` folders
+    whose process is gone (the queue is in-memory, so they're from a crash or force quit) and
+    keeps those of running instances. The unit-test host is the app itself, so the sweep runs
+    during `xcodebuild test` too; per-process folders are what keep it from wiping a live
+    download. Folders from the old flat layout go once they're a day old.
 - Verified on the real CLI: cancelling during `Finalizing Video [4/4]` (ffmpeg running) and
   during `Downloading [2/4]`, and quitting mid-download, leave no CLI/ffmpeg processes, no
   partial file and no segment cache.

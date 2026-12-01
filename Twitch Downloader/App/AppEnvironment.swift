@@ -47,21 +47,15 @@ final class AppEnvironment {
     }
 
     static func live() -> AppEnvironment {
-        removeStaleJobFolders()
+        // The queue is in-memory, so caches of processes that are gone (crash, force quit)
+        // can go. Other running instances keep theirs; see `JobTempFolders`.
+        JobTempFolders.sweep()
         return AppEnvironment(defaults: .standard, runner: ProcessCommandRunner(), locator: .live,
                               history: HistoryStore(fileURL: HistoryStore.defaultFileURL), isUITesting: false)
     }
 
     /// Per-job VOD segment caches live here; see `JobContext.jobTempRoot`.
-    nonisolated static var jobTempRoot: URL {
-        FileManager.default.temporaryDirectory.appending(path: "TwitchDownloaderJobs", directoryHint: .isDirectory)
-    }
-
-    /// The queue is in-memory, so anything left here at launch belongs to a previous run
-    /// (crash or force quit) and can go.
-    private static func removeStaleJobFolders() {
-        try? FileManager.default.removeItem(at: jobTempRoot)
-    }
+    nonisolated static var jobTempRoot: URL { JobTempFolders.processRoot() }
 
     static func uiTesting() -> AppEnvironment {
         let suite = "TwitchDownloader.UITests"
