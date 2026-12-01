@@ -17,6 +17,10 @@ and gives it a native macOS interface with a download queue, history and progres
 > This is an unofficial personal project. It isn't affiliated with Twitch or with the
 > TwitchDownloader project.
 
+<p align="center">
+  <img src="Design/Screenshots/app.jpg" width="720" alt="The VOD tab with a trimmed download and its chat set up, and the Activity drawer showing the chat finished and the video downloading at 15%">
+</p>
+
 ## Features
 
 - **VOD**: pick a quality after **Get Info**, trim a start and end time, or save audio only
