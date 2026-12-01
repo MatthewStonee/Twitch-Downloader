@@ -232,7 +232,8 @@ final class JobQueue {
     private func finishSucceeded(_ job: DownloadJob, written: URL, destination: URL, policy: CollisionPolicy) {
         guard let size = files.size(written), size > 0 else {
             if files.exists(written) { try? files.remove(written) }
-            job.markFailed("TwitchDownloaderCLI reported success but didn't write \(destination.lastPathComponent).")
+            job.markFailed("TwitchDownloaderCLI reported success but didn't write \(destination.lastPathComponent).",
+                           exitCode: 0)
             return
         }
         do {
@@ -241,7 +242,7 @@ final class JobQueue {
         } catch {
             job.outputURL = written
             job.markFailed("Downloaded, but couldn't move it into place (\(error.localizedDescription)). "
-                + "It's at \(written.path(percentEncoded: false)).")
+                + "It's at \(written.path(percentEncoded: false)).", exitCode: 0)
         }
     }
 

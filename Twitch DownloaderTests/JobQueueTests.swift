@@ -548,6 +548,7 @@ struct JobQueueTests {
                                     title: "Render")
             await queue.waitUntilIdle()
             #expect(job.status == .failed("TwitchDownloaderCLI reported success but didn't write r.mp4."))
+            #expect(job.exitCode == 0, "the CLI's real exit code is kept")
             #expect(fs.files.isEmpty)
         }
     }

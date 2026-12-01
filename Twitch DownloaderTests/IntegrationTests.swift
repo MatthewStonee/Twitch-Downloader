@@ -78,3 +78,225 @@ struct IntegrationTests {
         #expect((size ?? 0) > 10_000)
     }
 }
+
+/// The file-safety and process-cleanup guarantees, checked against the real CLI, ffmpeg and
+/// disk: staged outputs, Keep Both / Replace, `"` in names, cancel, quit. Opt-in like the
+/// suite above (TD_INTEGRATION=1); downloads a 23 s clip and short slices of VOD 436785577.
+@MainActor
+@Suite("Integration: files and processes (network)",
+       .enabled(if: ProcessInfo.processInfo.environment["TD_INTEGRATION"] == "1"),
+       .timeLimit(.minutes(5)), .serialized)
+final class RealCLIFileSafetyTests {
+    let cli: URL
+    let ffmpeg: URL
+    let directory: URL
+    let tempRoot: URL
+
+    init() throws {
+        let locator = BinaryLocator.live
+        cli = try #require(locator.locate(.cli, settingsPath: ProcessInfo.processInfo.environment["TD_CLI_PATH"]).url)
+        ffmpeg = try #require(locator.locate(.ffmpeg, settingsPath: nil).url)
+        directory = FileManager.default.temporaryDirectory.appending(path: "td-verify-\(UUID().uuidString)", directoryHint: .isDirectory)
+        tempRoot = FileManager.default.temporaryDirectory.appending(path: "td-verify-jobs-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.removeItem(at: tempRoot)
+    }
+
+    func makeQueue(_ collision: CollisionPolicy) -> JobQueue {
+        JobQueue(runner: ProcessCommandRunner(), makeContext: { [cli, ffmpeg, tempRoot] options in
+            JobContext(cliURL: cli, ffmpegURL: options.needsFFmpeg ? ffmpeg : nil, collision: collision,
+                       workingDirectory: FileManager.default.temporaryDirectory, jobTempRoot: tempRoot)
+        })
+    }
+
+    func url(_ name: String) -> URL { directory.appending(path: name, directoryHint: .notDirectory) }
+
+    func clip(_ name: String) -> JobOptions {
+        .clip(ClipDownloadOptions(clipSlug: IntegrationTests.clipSlug, outputURL: url(name), quality: .named("360p")))
+    }
+
+    /// A slice of the fixture VOD at its lowest quality.
+    func vod(_ name: String, minutes: Double) -> JobOptions {
+        .video(VideoDownloadOptions(videoID: "436785577", outputURL: url(name), quality: .worst,
+                                    trimStart: 0, trimEnd: minutes * 60))
+    }
+
+    /// A file we can recognise byte for byte.
+    @discardableResult
+    func sentinel(_ name: String) throws -> Data {
+        let data = Data(String(repeating: "ORIGINAL-\(name)-", count: 500).utf8)
+        try data.write(to: url(name))
+        return data
+    }
+
+    var files: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []).sorted()
+    }
+
+    func size(_ name: String) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url(name).path(percentEncoded: false)))?[.size] as? Int) ?? -1
+    }
+
+    /// Processes (CLI or ffmpeg) whose command line mentions this job's staging file.
+    func processes(of job: DownloadJob) -> String {
+        let pgrep = Process()
+        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        pgrep.arguments = ["-fl", ".partial-" + job.id.uuidString.prefix(8).lowercased()]
+        let pipe = Pipe()
+        pgrep.standardOutput = pipe
+        try? pgrep.run()
+        pgrep.waitUntilExit()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func jobCache(_ job: DownloadJob) -> String {
+        tempRoot.appending(path: job.id.uuidString).path(percentEncoded: false)
+    }
+
+    // MARK: Staged outputs
+
+    /// A1: `"` used to split the path inside the CLI's FFmpeg argument string, so FFmpeg wrote
+    /// (with -y) to the look-alike `Match Final.mp4`.
+    @Test func doubleQuotesInTheNameLandAtTheRealName() async throws {
+        let original = try sentinel("Match Final.mp4")
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(clip(#"Match "Final".mp4"#), title: "quotes")
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done, "log:\n\(job.logText)")
+        #expect(job.outputURL.lastPathComponent == #"Match "Final".mp4"#)
+        #expect(size(#"Match "Final".mp4"#) > 100_000)
+        #expect(try Data(contentsOf: url("Match Final.mp4")) == original, "the look-alike file is untouched")
+        #expect(files == [#"Match "Final".mp4"#, "Match Final.mp4"])
+    }
+
+    @Test func keepBothAddsANumberAndKeepsTheOriginal() async throws {
+        let original = try sentinel("clip.mp4")
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(clip("clip.mp4"), title: "keep both")
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done, "log:\n\(job.logText)")
+        #expect(job.outputURL.lastPathComponent == "clip (1).mp4")
+        #expect(size("clip (1).mp4") > 100_000)
+        #expect(try Data(contentsOf: url("clip.mp4")) == original)
+        #expect(files == ["clip (1).mp4", "clip.mp4"])
+    }
+
+    @Test func replaceSwapsTheFileOnSuccess() async throws {
+        try sentinel("clip.mp4")
+        let queue = makeQueue(.overwrite)
+        let job = queue.enqueue(clip("clip.mp4"), title: "replace")
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done, "log:\n\(job.logText)")
+        #expect(job.outputURL.lastPathComponent == "clip.mp4")
+        #expect(size("clip.mp4") > 100_000, "the download replaced the original")
+        #expect(files == ["clip.mp4"], "no staging file left")
+    }
+
+    /// A3: the CLI truncates the file it's given as soon as it starts (verified: a 17 kB file
+    /// was 0 bytes 3 s into "Fetching Video Info"), so Replace + cancel destroyed the original.
+    @Test func replaceThenCancelKeepsTheOriginal() async throws {
+        let original = try sentinel("vod.mp4")
+        let queue = makeQueue(.overwrite)
+        let job = queue.enqueue(vod("vod.mp4", minutes: 20), title: "replace + cancel")
+        #expect(await eventually(timeout: .seconds(60)) { (job.progress ?? 0) >= 0.05 && job.progressPhase == "Downloading" })
+
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .cancelled, "log:\n\(job.logText)")
+        #expect(try Data(contentsOf: url("vod.mp4")) == original)
+        #expect(files == ["vod.mp4"])
+        #expect(processes(of: job).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: jobCache(job)))
+    }
+
+    // MARK: Cancel and quit
+
+    @Test func cancelWhileDownloadingLeavesNothing() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(vod("vod.mp4", minutes: 20), title: "cancel downloading")
+        #expect(await eventually(timeout: .seconds(60)) { (job.progress ?? 0) >= 0.05 && job.progressPhase == "Downloading" })
+        #expect(!processes(of: job).isEmpty, "the CLI is running with the staging name")
+
+        let start = ContinuousClock.now
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(ContinuousClock.now - start < .seconds(5), "SIGKILL comes after 3 s at the latest")
+        #expect(job.status == .cancelled, "log:\n\(job.logText)")
+        #expect(files.isEmpty, "\(files)")
+        #expect(processes(of: job).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: jobCache(job)))
+    }
+
+    @Test func cancelWhileFFmpegFinalizesLeavesNothing() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(vod("vod.mp4", minutes: 60), title: "cancel finalizing")
+        #expect(await eventually(timeout: .seconds(150)) { job.progressPhase == "Finalizing Video" },
+                "log:\n\(job.logText)")
+        let running = processes(of: job)
+
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .cancelled, "log:\n\(job.logText)\nprocesses at cancel:\n\(running)")
+        #expect(files.isEmpty, "\(files)")
+        #expect(processes(of: job).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: jobCache(job)))
+    }
+
+    /// What `AppDelegate` does on quit: no awaiting, because the app exits right after.
+    @Test func quitMidDownloadStopsEverythingBeforeReturning() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(vod("vod.mp4", minutes: 20), title: "quit")
+        #expect(await eventually(timeout: .seconds(60)) { (job.progress ?? 0) >= 0.05 && job.progressPhase == "Downloading" })
+
+        queue.cancelAllForTermination()
+
+        #expect(processes(of: job).isEmpty, "processes must be gone when this returns")
+        #expect(files.isEmpty, "\(files)")
+        #expect(!FileManager.default.fileExists(atPath: jobCache(job)))
+        await queue.waitUntilIdle()
+    }
+
+    // MARK: Success means a file
+
+    /// A9: a render whose FFmpeg fails must not end as Done. (The fake FFmpeg reads the
+    /// frames and exits 1 without writing anything.)
+    @Test func renderWhoseFFmpegFailsIsNotDone() async throws {
+        let queue = makeQueue(.rename)
+        let chat = queue.enqueue(.chatDownload(ChatDownloadOptions(id: "436785577", outputURL: url("chat.json"),
+                                                                   trimStart: 30, trimEnd: 40)), title: "chat")
+        await queue.waitUntilIdle()
+        try #require(chat.status == .done, "log:\n\(chat.logText)")
+
+        let fakeFFmpeg = directory.appending(path: "fake-ffmpeg")
+        try "#!/bin/sh\ncat > /dev/null\nexit 1\n".write(to: fakeFFmpeg, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeFFmpeg.path(percentEncoded: false))
+        let renderQueue = JobQueue(runner: ProcessCommandRunner(), makeContext: { [cli] _ in
+            JobContext(cliURL: cli, ffmpegURL: fakeFFmpeg, collision: .rename,
+                       workingDirectory: FileManager.default.temporaryDirectory)
+        })
+        let render = renderQueue.enqueue(.chatRender(ChatRenderOptions(inputURL: url("chat.json"), outputURL: url("render.mp4"),
+                                                                       width: 200, height: 200)), title: "render")
+        await renderQueue.waitUntilIdle()
+
+        guard case .failed(let message) = render.status else {
+            Issue.record("expected a failure, got \(render.status)\nlog:\n\(render.logText)")
+            return
+        }
+        // Verified: the CLI exits 0 here (it ignores FFmpeg's exit status), so only the
+        // queue's "no file" check catches it.
+        print("render with failing ffmpeg: CLI exit \(render.exitCode.map(String.init) ?? "nil"), message: \(message)")
+        #expect(!files.contains("render.mp4"))
+        #expect(!files.contains { $0.contains(".partial-") })
+    }
+}

@@ -83,7 +83,10 @@ final class DownloadJob: Identifiable {
         appendLog("Cancelled by user.", isError: false)
     }
 
-    func markFailed(_ message: String) {
+    /// - Parameter exitCode: the CLI's exit code, when it exited but the job still failed
+    ///   (e.g. 0 with no output file).
+    func markFailed(_ message: String, exitCode: Int32? = nil) {
+        if let exitCode { self.exitCode = exitCode }
         status = .failed(message)
         statusText = message
         appendLog(message, isError: true)

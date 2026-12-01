@@ -120,8 +120,15 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   into the exact event stream `ProcessCommandRunner` would produce.
 - `ProcessCommandRunnerTests` drive the real `Process` plumbing with `/bin/sh` (no network): line
   splitting, stdin EOF, signal exit codes, child-process cleanup on cancel.
-- No test hits the network except the opt-in `IntegrationTests` (`TD_INTEGRATION=1`; `TD_CLI_PATH`
-  optionally overrides the CLI location).
+- No test hits the network except the opt-in `IntegrationTests` and `RealCLIFileSafetyTests`
+  (both in `IntegrationTests.swift`; `TD_INTEGRATION=1`; `TD_CLI_PATH` optionally overrides the CLI
+  location). The second suite checks the file-safety and cleanup guarantees end to end against the
+  real CLI, ffmpeg and disk (about 1.5 minutes): `"` in names, Keep Both, Replace, Replace + cancel,
+  cancel while downloading and while ffmpeg finalizes, quit, and a render whose ffmpeg fails.
+  Run it after touching `JobQueue`, `ProcessCommandRunner` or `FileNamer.stagingURL`:
+  ```bash
+  TEST_RUNNER_TD_INTEGRATION=1 xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test -only-testing:"Twitch DownloaderTests/RealCLIFileSafetyTests"
+  ```
 - `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.
   `JobQueue.waitUntilIdle()` lets tests await the whole queue; `FakeFileSystem` checks cleanup.
 - UI tests: in UI-test mode `ContentView` never reads `@SceneStorage` (every test starts on VOD).
@@ -168,9 +175,13 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     keeps those of running instances. The unit-test host is the app itself, so the sweep runs
     during `xcodebuild test` too; per-process folders are what keep it from wiping a live
     download. Folders from the old flat layout go once they're a day old.
-- Verified on the real CLI: cancelling during `Finalizing Video [4/4]` (ffmpeg running) and
-  during `Downloading [2/4]`, and quitting mid-download, leave no CLI/ffmpeg processes, no
-  partial file and no segment cache.
+- Verified on the real CLI (v1.56.5, 2026-12-01, staged outputs): cancelling during
+  `Finalizing Video [4/4]` (ffmpeg running) and during `Downloading [2/4]`, and quitting
+  mid-download (in the app, via the Quit confirmation), leave no CLI/ffmpeg processes, no
+  staging file and no segment cache; the next launch sweeps the dead instance's `<pid>` folder.
+  Also verified: `--collision Overwrite` truncates the existing output file within seconds, while
+  still at `Fetching Video Info [1/4]` (the reason for staging), and `chatrender` exits **0** when
+  its FFmpeg fails.
 
 ## Download history
 - Activity starts collapsed. History and ⌘Y open the drawer to History. The expanded drawer has a
