@@ -12,6 +12,46 @@ nonisolated struct QualityOption: Hashable, Identifiable, Sendable {
     var choice: QualityChoice { isAudioOnly ? .audioOnly : .named(name) }
 }
 
+extension QualityChoice {
+
+    /// The quality to select once Get Info has listed what the media offers.
+    ///
+    /// - A named quality the media offers stays (matched exactly, else by height).
+    /// - A named quality it doesn't offer (left over from the previous VOD, or a default it
+    ///   lacks) becomes the default as the media offers it, else Best. The CLI would otherwise
+    ///   fall back to Best silently while the picker still showed the old name.
+    /// - Best, Worst and Audio only stay; except that clip drafts start on Best when the
+    ///   default is a named quality (clips list heights only after Get Info), so a clip's Best
+    ///   takes the default now.
+    static func reconciled(_ current: QualityChoice, options: [QualityOption],
+                           default defaultChoice: QualityChoice, isClip: Bool) -> QualityChoice {
+        let fallback: QualityChoice = switch defaultChoice {
+        case .named: matching(defaultChoice, in: options) ?? .best
+        case .audioOnly where isClip: .best
+        default: defaultChoice
+        }
+        switch current {
+        case .named: return matching(current, in: options) ?? fallback
+        case .best where isClip: return fallback
+        default: return current
+        }
+    }
+
+    /// `choice` as the media lists it: the exact name, else the first video quality with the
+    /// same height ("720p60" → "720p30"; clip names drop the frame rate when Twitch reports 0).
+    static func matching(_ choice: QualityChoice, in options: [QualityOption]) -> QualityChoice? {
+        guard case .named(let name) = choice else { return nil }
+        if let exact = options.first(where: { $0.name == name }) { return exact.choice }
+        guard let height = height(of: name) else { return nil }
+        return options.first { !$0.isAudioOnly && Self.height(of: $0.name) == height }?.choice
+    }
+
+    /// 720 for "720p60" or "720p".
+    static func height(of name: String) -> Int? {
+        name.firstMatch(of: /^(\d+)p/).flatMap { Int($0.1) }
+    }
+}
+
 /// What "Get Info" learns about a VOD or clip.
 nonisolated struct MediaInfo: Equatable, Sendable {
     var title: String

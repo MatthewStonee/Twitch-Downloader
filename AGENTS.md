@@ -70,8 +70,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   default folder, default quality, collision policy, download threads. Downloads menu: Cancel Current Download (⌘.),
   Clear Finished (⇧⌘K). Job rows have a context menu (Show in Finder, Copy Command, Cancel/Remove).
 - Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
-  Clip qualities are heights only (`1080p`); a default like `1080p60` selects the clip's `1080p`
-  by prefix after Get Info. Audio only on the VOD tab saves `.m4a`.
+  Clip quality names carry the frame rate when Twitch reports one (`720p30`), else just the
+  height (`1080p`, as in the fixture). After Get Info, `QualityChoice.reconciled` matches a
+  named quality exactly, then by height (a `720p60` default picks `720p30`); a quality the new
+  media doesn't offer falls back to the default, then Best. Audio only on the VOD tab saves `.m4a`.
   The CLI picks video vs audio from the VOD extension (`.m4a` is always audio), so the form requires
   `.m4a` exactly for Audio only and `.mp4` otherwise, and a quality change swaps the extension.
 - Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start

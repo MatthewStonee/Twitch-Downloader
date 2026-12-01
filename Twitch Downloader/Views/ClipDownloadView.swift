@@ -78,11 +78,9 @@ struct ClipDownloadView: View {
     private func getInfo() {
         guard let clipID else { return }
         loader.load(.clip(clipID), environment: environment) { info in
-            // "1080p60" as the default picks the clip's "1080p".
-            if case .named(let name) = QualityChoice(storedValue: defaultQuality),
-               let match = info.qualities.first(where: { name.hasPrefix($0.name) }) {
-                form.quality = match.choice
-            }
+            // A "720p60" default picks the clip's 720p, whatever its frame rate.
+            form.quality = QualityChoice.reconciled(form.quality, options: info.qualities,
+                                                    default: QualityChoice(storedValue: defaultQuality), isClip: true)
             refreshOutputPath()
         }
     }

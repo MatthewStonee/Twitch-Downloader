@@ -126,10 +126,8 @@ struct VideoDownloadView: View {
     private func getInfo() {
         guard let videoID else { return }
         loader.load(.vod(videoID), environment: environment) { info in
-            if case .named(let name) = QualityChoice(storedValue: defaultQuality),
-               info.qualities.contains(where: { $0.name == name }) {
-                form.quality = .named(name)
-            }
+            form.quality = QualityChoice.reconciled(form.quality, options: info.qualities,
+                                                    default: QualityChoice(storedValue: defaultQuality), isClip: false)
             refreshOutputPath()
         }
     }

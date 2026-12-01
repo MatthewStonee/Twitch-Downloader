@@ -461,3 +461,47 @@ struct VisibleIssuesTests {
         #expect(Validation.visible(all, hasInput: true, hasOutput: true).count == 4)
     }
 }
+
+@Suite("Quality after Get Info")
+struct QualityReconcileTests {
+    let vod = ["1080p60", "480p30"].map { QualityOption(name: $0, label: $0) }
+        + [QualityOption(name: "audio", label: "Audio only", isAudioOnly: true)]
+
+    func reconcile(_ current: QualityChoice, _ options: [QualityOption], default d: QualityChoice = .best,
+                   isClip: Bool = false) -> QualityChoice {
+        QualityChoice.reconciled(current, options: options, default: d, isClip: isClip)
+    }
+
+    /// A14: a quality picked for the previous VOD must not survive onto one that lacks it.
+    @Test func staleNamedQualityFallsBackToTheDefaultThenBest() {
+        #expect(reconcile(.named("720p30"), vod) == .best)
+        #expect(reconcile(.named("720p30"), vod, default: .named("480p30")) == .named("480p30"))
+        #expect(reconcile(.named("720p30"), vod, default: .worst) == .worst)
+        #expect(reconcile(.named("720p30"), vod, default: .named("2160p60")) == .best)
+    }
+
+    @Test func offeredNamedQualityIsKept() {
+        #expect(reconcile(.named("480p30"), vod, default: .named("1080p60")) == .named("480p30"))
+    }
+
+    @Test func sameHeightMatchesAcrossFrameRates() {
+        let thirty = ["1080p30", "720p30"].map { QualityOption(name: $0, label: $0) }
+        #expect(reconcile(.named("720p60"), thirty) == .named("720p30"))
+    }
+
+    @Test func explicitKeywordChoicesAreKept() {
+        #expect(reconcile(.worst, vod, default: .named("1080p60")) == .worst)
+        #expect(reconcile(.audioOnly, vod, default: .named("1080p60")) == .audioOnly)
+        #expect(reconcile(.best, vod, default: .named("480p30")) == .best)
+    }
+
+    /// A15: clip names carry the frame rate when Twitch reports one.
+    @Test func clipDefaultMatchesByHeight() {
+        let clip = ["1080p60", "720p30"].map { QualityOption(name: $0, label: $0) }
+        #expect(reconcile(.best, clip, default: .named("720p60"), isClip: true) == .named("720p30"))
+        let zeroFPS = ["1080p", "720p"].map { QualityOption(name: $0, label: $0) }
+        #expect(reconcile(.best, zeroFPS, default: .named("1080p60"), isClip: true) == .named("1080p"))
+        #expect(reconcile(.best, zeroFPS, default: .named("160p30"), isClip: true) == .best)
+        #expect(reconcile(.best, zeroFPS, default: .audioOnly, isClip: true) == .best)
+    }
+}
