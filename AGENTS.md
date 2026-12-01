@@ -178,9 +178,14 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   `{ "version": 1, "entries": [...] }`, ISO-8601 dates, newest first, **capped at 500**, written
   atomically after every change. UI-test mode uses `$TMPDIR/TwitchDownloaderUITests/history.json`,
   reset at each launch. The unit-test host (the live app) only *reads* the real file.
-- Entries keep the exact `JobOptions` (Codable, synthesized) for **Download Again**, the resolved
-  output path (incl. ` (1)` renames), the command line, and for failures the last 50 log lines
-  (shown in the panel's log when the entry is selected).
+- Several instances can share the file. A save re-reads it and applies only this instance's
+  changes since its last read or write (recorded entries, removed IDs; Clear = every ID it
+  showed), so one instance never erases another's entries or brings back ones it removed. A file
+  that exists but can't be decoded at save time (e.g. rewritten by a newer build) is never
+  overwritten: that session's entries stay visible but unsaved, with a notice.
+- Entries keep the exact `JobOptions` (Codable, synthesized) for **Download Again**, the real
+  output path (incl. ` (1)` renames; a failed job's `(incomplete)` file), the command line, and
+  for failures the last 50 log lines (shown in the panel's log when the entry is selected).
 - **Format stability**: `JobOptionsCodableTests.decodesVersion1Sample` pins the v1 JSON. Synthesized
   `Decodable` requires every non-optional property, so new option fields must be optional (or get
   custom decoding / a version bump + migration), or old history files stop loading.

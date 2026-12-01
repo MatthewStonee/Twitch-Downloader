@@ -296,6 +296,67 @@ struct HistoryStoreTests {
         #expect(reloaded.entries.isEmpty)
     }
 
+    // MARK: Two instances on one file (A4)
+
+    /// Each instance holds the history it loaded; the last to save used to erase what the
+    /// other had recorded.
+    @Test func twoInstancesKeepEachOthersEntries() {
+        defer { cleanUp() }
+        let a = makeStore(), b = makeStore()
+        a.load()
+        b.load()
+        a.record(doneJob("from A"))
+        b.record(doneJob("from B"))
+
+        let reloaded = makeStore()
+        reloaded.load()
+        #expect(reloaded.entries.map(\.title) == ["from B", "from A"])
+        #expect(b.entries.map(\.title) == ["from B", "from A"], "saving also picks up the other instance's entries")
+    }
+
+    @Test func aRemovalInOneInstanceIsntUndoneByTheOther() {
+        defer { cleanUp() }
+        let a = makeStore(), b = makeStore()
+        let shared = doneJob("shared")
+        a.record(shared)
+        b.load()
+        a.remove(ids: [shared.id])
+        b.record(doneJob("later")) // b still has "shared" in memory
+
+        let reloaded = makeStore()
+        reloaded.load()
+        #expect(reloaded.entries.map(\.title) == ["later"])
+    }
+
+    @Test func aClearInOneInstanceIsntUndoneByTheOther() {
+        defer { cleanUp() }
+        let a = makeStore(), b = makeStore()
+        a.record(doneJob("old"))
+        b.load()
+        b.clear()
+        a.record(doneJob("new")) // a still has "old" in memory
+
+        let reloaded = makeStore()
+        reloaded.load()
+        #expect(reloaded.entries.map(\.title) == ["new"])
+    }
+
+    /// Another (newer) build may have rewritten the file in a format this one can't read:
+    /// saving must not overwrite it.
+    @Test func savingNeverOverwritesAFileItCantRead() throws {
+        defer { cleanUp() }
+        let store = makeStore()
+        store.load()
+        let newer = #"{"version": 2, "entries": [], "somethingNew": true}"#
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(newer.utf8).write(to: file)
+
+        store.record(doneJob("x"))
+        #expect(try String(contentsOf: file, encoding: .utf8) == newer)
+        #expect(store.saveError?.contains("couldn't be read") == true)
+        #expect(store.entries.map(\.title) == ["x"], "still shown for this session")
+    }
+
     @Test(arguments: ["not json at all", #"{"version": 99, "entries": []}"#])
     func unreadableFileIsSetAsideNotOverwritten(_ contents: String) throws {
         defer { cleanUp() }
