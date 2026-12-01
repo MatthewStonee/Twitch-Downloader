@@ -53,12 +53,20 @@ nonisolated struct VideoForm: Equatable, Sendable {
     func validate(durationSeconds: Double? = nil) -> Validated<JobOptions> {
         var issues: [ValidationIssue] = []
         let id = Validation.vodID(input, issues: &issues)
-        let output = Validation.outputURL(outputPath, allowedExtensions: ["mp4", "m4a"], issues: &issues)
+        // The CLI decides video vs audio from the extension (`.m4a` is always audio), so it
+        // has to agree with the quality.
+        let output = Validation.outputURL(outputPath, allowedExtensions: [Self.fileExtension(for: quality)],
+                                          issues: &issues)
         let trim = Validation.trim(enabled: trimEnabled, start: trimStart, end: trimEnd,
                                    duration: durationSeconds, issues: &issues)
         guard issues.isEmpty, let id, let output else { return .invalid(issues) }
         return .valid(.video(VideoDownloadOptions(videoID: id, outputURL: output, quality: quality,
                                                   trimStart: trim.start, trimEnd: trim.end)))
+    }
+
+    /// `m4a` for Audio only, `mp4` for everything else.
+    static func fileExtension(for quality: QualityChoice) -> String {
+        quality == .audioOnly ? "m4a" : "mp4"
     }
 
     /// Everything "Add to Queue" should queue. With `chat`, the VOD's chat comes first (it's
@@ -235,7 +243,14 @@ nonisolated enum Validation {
         if !startText.isEmpty && startValue == nil { issue("Start time isn't valid. Use h:mm:ss, m:ss or seconds.") }
         if !endText.isEmpty && endValue == nil { issue("End time isn't valid. Use h:mm:ss, m:ss or seconds.") }
 
-        if let s = startValue, let e = endValue, e <= s {
+        // Checked before anything else uses the numbers: huge values used to crash argument building.
+        if [startValue, endValue].contains(where: { ($0 ?? 0) > TimeCode.maxSeconds }) {
+            issue("Times can't be longer than 100 hours.")
+            return (startValue, endValue)
+        }
+
+        // An end on its own counts from 0. The CLI ignores `--ending 0s` and downloads everything.
+        if let e = endValue, e <= (startValue ?? 0) {
             issue("End time must be after the start time.")
         }
         if let duration {

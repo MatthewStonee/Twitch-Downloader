@@ -67,6 +67,23 @@ struct BinaryLocatorTests {
         #expect(problem.contains("/custom/ffmpeg"))
     }
 
+    /// `FileManager.isExecutableFile` is also true for folders (search permission), so a folder
+    /// typed into Settings used to show a green "Using …" and then fail every launch.
+    @Test func liveCheckAcceptsOnlyExecutableFiles() {
+        #expect(BinaryLocator.isExecutableFile(URL(fileURLWithPath: "/bin/sh")))
+        #expect(!BinaryLocator.isExecutableFile(URL(fileURLWithPath: "/bin")))
+        #expect(!BinaryLocator.isExecutableFile(URL(fileURLWithPath: "/tmp")))
+        #expect(!BinaryLocator.isExecutableFile(URL(fileURLWithPath: "/etc/hosts")))
+        #expect(!BinaryLocator.isExecutableFile(URL(fileURLWithPath: "/nonexistent/TwitchDownloaderCLI")))
+    }
+
+    @Test func aFolderInSettingsFallsThroughToTheNextCandidate() {
+        let live = BinaryLocator(isExecutable: BinaryLocator.isExecutableFile, projectBinDirectory: nil,
+                                 homeDirectory: URL(fileURLWithPath: "/nonexistent-home"))
+        // /bin is a folder: whatever the fallbacks find on this Mac, it's never the folder.
+        #expect(live.locate(.cli, settingsPath: "/bin").url?.path(percentEncoded: false) != "/bin")
+    }
+
     @Test func debugBuildPointsAtProjectBin() throws {
         // The app under test is a Debug build, so the project bin/ folder is derived from #filePath.
         let dir = try #require(BinaryLocator.defaultProjectBinDirectory)

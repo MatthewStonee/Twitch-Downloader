@@ -67,7 +67,7 @@ struct ChatRenderView: View {
 
     // MARK: Derived state
 
-    private var folderURL: URL { URL(fileURLWithPath: (outputFolder as NSString).expandingTildeInPath, isDirectory: true) }
+    private var folderURL: URL { AppSettings.outputFolderURL(stored: outputFolder) }
 
     private var baseName: String {
         guard !form.inputPath.isEmpty else { return "Chat Render" }

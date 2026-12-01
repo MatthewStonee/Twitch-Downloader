@@ -54,7 +54,7 @@ struct ClipDownloadView: View {
         return nil
     }
 
-    private var folderURL: URL { URL(fileURLWithPath: (outputFolder as NSString).expandingTildeInPath, isDirectory: true) }
+    private var folderURL: URL { AppSettings.outputFolderURL(stored: outputFolder) }
 
     private var baseName: String { FileNamer.baseName(id: clipID ?? "clip", info: loader.info) }
 

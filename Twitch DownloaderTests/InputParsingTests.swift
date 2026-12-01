@@ -65,7 +65,16 @@ struct TimeCodeTests {
     @Test func cliArgument() {
         #expect(TimeCode.cliArgument(60) == "60s")
         #expect(TimeCode.cliArgument(0) == "0s")
-        #expect(TimeCode.cliArgument(12.5) == "12.5s")
+        // Fractions go as whole milliseconds: no decimal separator for the CLI to misread.
+        #expect(TimeCode.cliArgument(12.5) == "12500ms")
+        #expect(TimeCode.cliArgument(0.5) == "500ms")
+        #expect(TimeCode.cliArgument(3723.25) == "3723250ms")
+    }
+
+    @Test func cliArgumentNeverTraps() {
+        // Validation caps trims, but argument building must not crash on anything it's handed.
+        #expect(TimeCode.cliArgument(1e20) == "360000s")
+        #expect(TimeCode.cliArgument(-5) == "0s")
     }
 }
 
@@ -179,6 +188,9 @@ struct ValidationTests {
         ("", "", "Enter a start time, an end time, or both."),
         ("3:00:00", "", "Start time is past the end of the video (2:04:30)."),
         ("", "2:05:00", "End time is past the end of the video (2:04:30)."),
+        // An end on its own is measured from 0; the CLI ignores `--ending 0s` and downloads everything.
+        ("", "0", "End time must be after the start time."),
+        ("", "0:00", "End time must be after the start time."),
     ])
     func badTrim(_ start: String, _ end: String, _ message: String) {
         let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4", trimEnabled: true,
@@ -186,13 +198,35 @@ struct ValidationTests {
         #expect(form.validate(durationSeconds: 7470).issues == [ValidationIssue(field: .trim, message: message)])
     }
 
+    @Test(arguments: [
+        ("99999999999999999999", ""), ("", "9999999999999999h"), ("999999999999999999:00", ""), ("100h1s", ""),
+    ])
+    func hugeTrimsAreRejectedEvenWithoutInfo(_ start: String, _ end: String) {
+        // Without Get Info there's no duration to compare with; these used to crash at job start.
+        let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4", trimEnabled: true,
+                             trimStart: start, trimEnd: end)
+        #expect(form.validate().issues == [ValidationIssue(field: .trim, message: "Times can't be longer than 100 hours.")])
+    }
+
+    @Test func hundredHoursIsStillAllowed() {
+        let form = VideoForm(input: "436785577", outputPath: "/tmp/v.mp4", trimEnabled: true,
+                             trimStart: "", trimEnd: "100h")
+        #expect(form.validate().isValid)
+    }
+
     @Test func vodTabRejectsClipLinks() {
         let issues = VideoForm(input: "https://clips.twitch.tv/SomeClipSlug", outputPath: "/tmp/v.mp4").validate().issues
         #expect(issues.map(\.field) == [.input])
     }
 
-    @Test func vodAllowsAudioOutput() {
-        #expect(VideoForm(input: "1", outputPath: "/tmp/v.m4a").validate().isValid)
+    /// The CLI picks video or audio from the extension, so it must agree with the quality.
+    @Test func vodExtensionMatchesQuality() {
+        #expect(VideoForm(input: "1", outputPath: "/tmp/v.mp4").validate().isValid)
+        #expect(VideoForm(input: "1", outputPath: "/tmp/v.m4a", quality: .audioOnly).validate().isValid)
+        #expect(VideoForm(input: "1", outputPath: "/tmp/v.m4a").validate().issues
+                == [ValidationIssue(field: .output, message: "The output file must end in .mp4.")])
+        #expect(VideoForm(input: "1", outputPath: "/tmp/v.mp4", quality: .audioOnly).validate().issues
+                == [ValidationIssue(field: .output, message: "The output file must end in .m4a.")])
         #expect(!VideoForm(input: "1", outputPath: "/tmp/v.mkv").validate().isValid)
     }
 
@@ -309,7 +343,31 @@ struct FileNamerTests {
     }
 
     @Test func truncatesLongNames() {
-        #expect(FileNamer.safeFileName(String(repeating: "a", count: 300)).count == 120)
+        #expect(FileNamer.safeFileName(String(repeating: "a", count: 300)).count == 200)
+    }
+
+    /// macOS limits a name to 255 UTF-16 units, not characters; leave room for
+    /// " - Chat", " (12)", " (incomplete)" and the extension.
+    @Test(arguments: [
+        String(repeating: "😀", count: 150),                      // 2 units each
+        String(repeating: "👨‍👩‍👧‍👦", count: 40),                 // 11 units each
+        String(repeating: "e\u{301}\u{302}\u{303}", count: 120), // 4 units each
+    ])
+    func capsByUTF16UnitsWithoutSplittingCharacters(_ raw: String) {
+        let name = FileNamer.safeFileName(raw)
+        #expect(name.utf16.count <= 200)
+        #expect(name.utf16.count > 180)
+        #expect(raw.hasPrefix(name), "cuts only between whole characters")
+    }
+
+    @Test(arguments: [
+        ("/Users/me/Movies/a.mp4", "m4a", "/Users/me/Movies/a.m4a"),
+        ("/Users/me/Movies/Ver. 2.0 (1).m4a", "mp4", "/Users/me/Movies/Ver. 2.0 (1).mp4"),
+        ("~/Movies/a.json", "html", "~/Movies/a.html"),
+        ("/tmp/noext", "mp4", "/tmp/noext.mp4"),
+    ])
+    func swapsExtensions(_ path: String, _ ext: String, _ expected: String) {
+        #expect(FileNamer.replacingExtension(of: path, with: ext) == expected)
     }
 
     @Test func baseNameUsesChannelAndTitle() {
@@ -370,6 +428,17 @@ struct AppSettingsTests {
         #expect(settings.collisionPolicy == .overwrite)
         #expect(settings.defaultQuality == .named("1080p60"))
         #expect(settings.outputFolder.path(percentEncoded: false).hasPrefix(NSHomeDirectory()))
+    }
+
+    /// Clearing the Default folder field stores "", which must not mean "the working directory".
+    @Test(arguments: ["", "   "])
+    func emptyFolderMeansDownloads(_ stored: String) {
+        let defaults = fresh()
+        defaults.set(stored, forKey: SettingsKey.outputFolder)
+        #expect(AppSettings(defaults: defaults).outputFolder.lastPathComponent == "Downloads")
+        #expect(AppSettings.outputFolderURL(stored: stored).lastPathComponent == "Downloads")
+        #expect(AppSettings.outputFolderURL(stored: "~/Movies").path(percentEncoded: false)
+                == NSHomeDirectory() + "/Movies/")
     }
 
     @Test(arguments: [("Best", QualityChoice.best), ("Worst", .worst), ("Audio only", .audioOnly), ("720p30", .named("720p30"))])

@@ -73,10 +73,20 @@ nonisolated struct BinaryLocator: Sendable {
     }
 
     static let live = BinaryLocator(
-        isExecutable: { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) },
+        isExecutable: isExecutableFile,
         projectBinDirectory: defaultProjectBinDirectory,
         homeDirectory: FileManager.default.homeDirectoryForCurrentUser
     )
+
+    /// An executable regular file. `FileManager.isExecutableFile` alone is also true for
+    /// folders (their search permission), so a folder in Settings would count as "found".
+    @Sendable static func isExecutableFile(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            && !isDirectory.boolValue
+            && FileManager.default.isExecutableFile(atPath: path)
+    }
 
     /// `<project root>/bin` in debug builds; this file lives at
     /// `<root>/Twitch Downloader/Core/BinaryLocator.swift`.

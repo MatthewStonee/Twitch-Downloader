@@ -70,7 +70,7 @@ struct SettingsView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: (outputFolder as NSString).expandingTildeInPath)
+        panel.directoryURL = AppSettings.outputFolderURL(stored: outputFolder)
         if panel.runModal() == .OK, let url = panel.url {
             outputFolder = url.path(percentEncoded: false)
         }

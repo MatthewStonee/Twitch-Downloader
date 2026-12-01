@@ -9,11 +9,17 @@ nonisolated struct CommandRequest: Equatable, Sendable {
 
     /// A copy-pasteable command line for the log panel.
     var displayString: String {
-        ([executableURL.path(percentEncoded: false)] + arguments).map { arg in
-            arg.contains(where: { $0 == " " || $0 == "'" || $0 == "\"" })
-                ? "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
-                : arg
-        }.joined(separator: " ")
+        ([executableURL.path(percentEncoded: false)] + arguments).map(Self.shellQuoted).joined(separator: " ")
+    }
+
+    /// Characters no POSIX shell (sh, bash, zsh) treats specially anywhere in a word.
+    private static let shellSafe = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-")
+
+    /// Bare if every character is safe; otherwise single-quoted (`'` becomes `'\''`). Quoting
+    /// only spaces and quotes missed `&`, `;`, `$`, `#` (a comment in sh), `[` (a zsh glob), ….
+    static func shellQuoted(_ argument: String) -> String {
+        if !argument.isEmpty, argument.allSatisfy(shellSafe.contains) { return argument }
+        return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 

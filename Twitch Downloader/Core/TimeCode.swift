@@ -24,12 +24,17 @@ nonisolated enum TimeCode {
             : String(format: "%d:%02d", m, s)
     }
 
-    /// The CLI accepts `#s`; whole numbers are written without a decimal point.
+    /// Longest trim the forms accept: well above Twitch's 48-hour VOD limit, and small enough
+    /// that milliseconds always fit in an `Int`.
+    static let maxSeconds: Double = 100 * 3600
+
+    /// `#s` for whole seconds, `#ms` otherwise: never a decimal point, so the CLI's number
+    /// parsing can't misread one (in some locales `.` is a thousands separator). Out-of-range
+    /// values are clamped (validation rejects them first; this must just never trap).
     static func cliArgument(_ seconds: Double) -> String {
-        if seconds == seconds.rounded() {
-            return "\(Int(seconds))s"
-        }
-        return "\(seconds)s"
+        let clamped = seconds.isFinite ? min(max(seconds, 0), maxSeconds) : 0
+        let milliseconds = Int((clamped * 1000).rounded())
+        return milliseconds.isMultiple(of: 1000) ? "\(milliseconds / 1000)s" : "\(milliseconds)ms"
     }
 
     private static func parseClock(_ s: String) -> Double? {

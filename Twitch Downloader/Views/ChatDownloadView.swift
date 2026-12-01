@@ -50,7 +50,7 @@ struct ChatDownloadView: View {
 
     private var twitchID: TwitchID? { TwitchID.parse(form.input) }
 
-    private var folderURL: URL { URL(fileURLWithPath: (outputFolder as NSString).expandingTildeInPath, isDirectory: true) }
+    private var folderURL: URL { AppSettings.outputFolderURL(stored: outputFolder) }
 
     private var baseName: String {
         FileNamer.baseName(id: twitchID?.value ?? "chat", info: loader.info) + " - Chat"
@@ -102,9 +102,7 @@ struct ChatDownloadView: View {
         if form.format == .txt { form.embedImages = false }
         guard !form.outputPath.isEmpty else { return }
         let wasAuto = form.outputPath == autoOutputPath
-        let url = URL(fileURLWithPath: (form.outputPath as NSString).expandingTildeInPath)
-        form.outputPath = url.deletingPathExtension().appendingPathExtension(form.format.fileExtension)
-            .path(percentEncoded: false)
+        form.outputPath = FileNamer.replacingExtension(of: form.outputPath, with: form.format.fileExtension)
         if wasAuto { autoOutputPath = form.outputPath }
     }
 

@@ -74,7 +74,10 @@ struct VideoDownloadView: View {
             loader.reset(unless: videoID.map(TwitchID.vod))
             refreshOutputPath()
         }
-        .onChange(of: form.quality) { refreshOutputPath() }
+        .onChange(of: form.quality) {
+            refreshOutputPath()
+            switchExtension()
+        }
         .onChange(of: outputFolder) { refreshOutputPath() }
     }
 
@@ -85,9 +88,9 @@ struct VideoDownloadView: View {
         return nil
     }
 
-    private var folderURL: URL { URL(fileURLWithPath: (outputFolder as NSString).expandingTildeInPath, isDirectory: true) }
+    private var folderURL: URL { AppSettings.outputFolderURL(stored: outputFolder) }
     private var baseName: String { FileNamer.baseName(id: videoID ?? "vod", info: loader.info) }
-    private var fileExtension: String { form.quality == .audioOnly ? "m4a" : "mp4" }
+    private var fileExtension: String { VideoForm.fileExtension(for: form.quality) }
 
     private var companionChat: CompanionChat? {
         includeChat ? CompanionChat(format: chatFormat, embedImages: chatEmbedImages) : nil
@@ -136,6 +139,14 @@ struct VideoDownloadView: View {
         let path = videoID == nil ? "" : FileNamer.path(folder: folderURL, baseName: baseName, ext: fileExtension)
         form.outputPath = path
         autoOutputPath = path
+    }
+
+    /// The CLI picks video or audio from the extension, so a quality change swaps it, even on
+    /// a path the user typed (like the Chat tab's format picker).
+    private func switchExtension() {
+        let path = form.outputPath.trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty, (path as NSString).pathExtension.lowercased() != fileExtension else { return }
+        form.outputPath = FileNamer.replacingExtension(of: path, with: fileExtension)
     }
 
     private func download() {

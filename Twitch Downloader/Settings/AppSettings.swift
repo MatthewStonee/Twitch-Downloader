@@ -29,8 +29,14 @@ nonisolated struct AppSettings {
     var ffmpegPath: String { defaults.string(forKey: SettingsKey.ffmpegPath) ?? "" }
 
     var outputFolder: URL {
-        let stored = defaults.string(forKey: SettingsKey.outputFolder) ?? ""
-        let path = stored.isEmpty ? Self.defaultOutputFolderPath : (stored as NSString).expandingTildeInPath
+        Self.outputFolderURL(stored: defaults.string(forKey: SettingsKey.outputFolder) ?? "")
+    }
+
+    /// The folder for a stored Default folder value. Empty (the field was cleared) means
+    /// Downloads; `URL(fileURLWithPath: "")` would be the app's working directory.
+    static func outputFolderURL(stored: String) -> URL {
+        let trimmed = stored.trimmingCharacters(in: .whitespaces)
+        let path = trimmed.isEmpty ? defaultOutputFolderPath : (trimmed as NSString).expandingTildeInPath
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 

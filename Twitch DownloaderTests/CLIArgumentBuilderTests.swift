@@ -56,7 +56,7 @@ struct CLIArgumentBuilderTests {
         #expect(CLIArgumentBuilder.videoDownload(options, ffmpegURL: ffmpeg, collision: .rename) == [
             "videodownload", "--id", "436785577", "--output", "/Users/me/Movies/vod.mp4",
             "--quality", "1080p30",
-            "--beginning", "60s", "--ending", "3723.5s",
+            "--beginning", "60s", "--ending", "3723500ms",
             "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg",
             "--collision", "Rename", "--banner=false",
         ])
@@ -186,5 +186,47 @@ struct CLIArgumentBuilderTests {
             let args = CLIArgumentBuilder.arguments(for: options, ffmpegURL: ffmpeg, collision: .rename)
             #expect(args.suffix(3) == ["--collision", "Rename", "--banner=false"])
         }
+    }
+}
+
+@Suite("CommandRequest.displayString")
+struct DisplayStringTests {
+
+    func display(_ arguments: [String], executable: String = "/bin/cli") -> String {
+        CommandRequest(executableURL: URL(fileURLWithPath: executable), arguments: arguments).displayString
+    }
+
+    @Test func plainArgumentsStayBare() {
+        #expect(display(["clipdownload", "--id", "Slug-a_B", "--output", "/tmp/out/clip.mp4", "--banner=false",
+                         "--quality", "1080p60", "--ffmpeg-path", "/opt/homebrew/bin/ffmpeg"])
+                == "/bin/cli clipdownload --id Slug-a_B --output /tmp/out/clip.mp4 --banner=false --quality 1080p60 --ffmpeg-path /opt/homebrew/bin/ffmpeg")
+    }
+
+    @Test(arguments: [
+        ("/tmp/Q&A.mp4", "'/tmp/Q&A.mp4'"),
+        ("#111111", "'#111111'"),
+        ("/tmp/clip[HQ].mp4", "'/tmp/clip[HQ].mp4'"),
+        ("/tmp/$HOME.mp4", "'/tmp/$HOME.mp4'"),
+        ("a b", "'a b'"),
+        ("it's", #"'it'\''s'"#),
+        ("", "''"),
+    ])
+    func shellSpecialArgumentsAreQuoted(_ argument: String, _ expected: String) {
+        #expect(display([argument]) == "/bin/cli \(expected)")
+    }
+
+    /// The copied text must give a shell back exactly the arguments the app ran.
+    @Test(arguments: ["/bin/sh", "/bin/zsh"])
+    func roundTripsThroughARealShell(_ shell: String) throws {
+        let arguments = ["%s\n", "Q&A", "#111111", "a b", "it's", "[HQ]", "$HOME", "`date`", "*", "x;y", "(1)", "~", "naïve 😀"]
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: shell)
+        process.arguments = ["-c", display(arguments, executable: "/usr/bin/printf")]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        process.waitUntilExit()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(output == arguments.dropFirst().joined(separator: "\n") + "\n")
     }
 }

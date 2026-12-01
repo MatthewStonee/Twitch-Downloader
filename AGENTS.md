@@ -37,7 +37,7 @@ Run build + test after every change and fix failures before moving on.
 | Args | `CLIArgumentBuilder` | Pure functions: job options → `[String]`. No side effects. |
 | Parsing | `LineSplitter`, `ProgressParser`, `InfoParser` | Pure. Bytes → lines (split on `\r` **and** `\n`); line → progress/status/error. |
 | Input | `TwitchID`, `TimeCode`, `Validation`, `HexColor`, `OutputPathResolver` | Pure validation/normalisation. |
-| Binaries | `BinaryLocator` | Settings path → project `bin/` (DEBUG, via `#filePath`) → common dirs. Filesystem probe injected for tests. |
+| Binaries | `BinaryLocator` | Settings path → project `bin/` (DEBUG, via `#filePath`) → common dirs. Only executable regular files count (`FileManager.isExecutableFile` is also true for folders). Filesystem probe injected for tests. |
 | Process | `CommandRunner` protocol, `ProcessCommandRunner`, `FakeCommandRunner` (tests) | Streams output line by line as `AsyncThrowingStream`; cancelling the consuming task terminates the CLI and its child ffmpeg. |
 | Queue | `DownloadJob`, `JobQueue` (`@Observable`, MainActor) | In-memory, one job at a time; queued/running/done/failed/cancelled. `onJobFinished` fires once per job that ran. |
 | History | `HistoryEntry`, `HistoryFile` (Core), `HistoryStore` (Queue) | Persistent JSON list of completed + failed jobs. |
@@ -59,7 +59,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   `/opt/homebrew/bin` on PATH, so the app **always** passes `--ffmpeg-path`.
 - Default-true booleans must be assigned (`--banner=false`); default-false ones are bare (`--embed-images`).
 - `chatrender -h` means `--chat-height`, not help. The app uses long-form flags everywhere.
-- Times: `#ms`, `#s`, `#m`, `#h` or `##:##:##`. The app normalises trims to `<seconds>s`.
+- Times: `#ms`, `#s`, `#m`, `#h` or `##:##:##`. The app sends whole seconds as `<n>s` and anything
+  fractional as integer `<n>ms` (never a decimal point). Trims over 100 h are rejected, and an
+  end-only trim counts from 0 (the CLI ignores `--ending 0s`).
 - `-q` matching: exact name → keywords (`best`/`source`, `worst`, `audio`) → resolution regex →
   silent fallback to best.
 
@@ -70,6 +72,8 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
   Clip qualities are heights only (`1080p`); a default like `1080p60` selects the clip's `1080p`
   by prefix after Get Info. Audio only on the VOD tab saves `.m4a`.
+  The CLI picks video vs audio from the VOD extension (`.m4a` is always audio), so the form requires
+  `.m4a` exactly for Audio only and `.mp4` otherwise, and a quality change swaps the extension.
 - Collision policy setting: Rename (default) or Overwrite. The app resolves the final path at job start
   and also follows the CLI's `'<old>' will be renamed to '<new>'` message.
 - `--banner=false` is always passed.
