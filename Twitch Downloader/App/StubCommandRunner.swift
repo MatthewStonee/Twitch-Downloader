@@ -1,9 +1,12 @@
 import Foundation
 
 /// Stand-in for the CLI in UI-test mode: answers `info` with canned JSON and fakes a
-/// short download. Never touches the network or the disk.
+/// short download. Never touches the network or the disk: a successful download "writes" its
+/// `--output` into `files`, which the queue uses in UI-test mode (it requires a non-empty file
+/// before a job counts as done).
 nonisolated struct StubCommandRunner: CommandRunner {
     private let running = StubRuns()
+    var files: InMemoryJobFiles?
 
     /// Like a CLI that exits on SIGTERM: ends the run with the shell-style 143.
     func terminate(_ requestID: UUID) {
@@ -16,6 +19,8 @@ nonisolated struct StubCommandRunner: CommandRunner {
 
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
         let running = running
+        let files = files
+        let output = request.arguments.firstIndex(of: "--output").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
         return AsyncThrowingStream { continuation in
             let task = Task {
                 if request.arguments.first == "info" {
@@ -45,6 +50,7 @@ nonisolated struct StubCommandRunner: CommandRunner {
                     }
                 }
                 if Task.isCancelled { return }
+                if let output { files?.write(output) }
                 continuation.yield(.exited(0))
                 continuation.finish()
             }

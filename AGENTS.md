@@ -200,8 +200,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 
 ## App structure & manual testing
 - `AppEnvironment` (App/) owns the settings store, `BinaryLocator`, `JobQueue` and `InfoFetcher`.
-  Launch argument `-UITestMode` swaps in `StubCommandRunner`, always-found binaries and a throwaway
-  UserDefaults suite (used by the XCUITests).
+  Launch argument `-UITestMode` swaps in `StubCommandRunner`, always-found binaries, a throwaway
+  UserDefaults suite and `InMemoryJobFiles` (used by the XCUITests). The stub "writes" each
+  successful download's `--output` into that in-memory file system, because the queue only counts
+  a job as done once a non-empty file exists.
 - Each tool owns its draft for the lifetime of the window. Only the selected `FeatureForm` mounts
   its controls. Its editor scrolls above a fixed queue action. VOD, Clip and Chat use `InfoLoader`
   for "Get Info". Output paths auto-fill from the default folder until the user edits them.

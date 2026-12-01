@@ -28,16 +28,16 @@ final class AppEnvironment {
     }
 
     private init(defaults: UserDefaults, runner: any CommandRunner, locator: BinaryLocator,
-                 history: HistoryStore, isUITesting: Bool) {
+                 history: HistoryStore, isUITesting: Bool, files: JobFiles = .live) {
         self.defaults = defaults
         self.locator = locator
         self.history = history
         self.isUITesting = isUITesting
         self.infoFetcher = InfoFetcher(runner: runner)
         let settingsDefaults = defaults
-        self.queue = JobQueue(runner: runner) { options in
+        self.queue = JobQueue(runner: runner, makeContext: { options in
             try Self.makeContext(for: options, settings: AppSettings(defaults: settingsDefaults), locator: locator)
-        }
+        }, files: files)
         history.load()
         queue.onJobFinished = { [weak history] job in history?.record(job) }
     }
@@ -69,8 +69,10 @@ final class AppEnvironment {
         let historyURL = FileManager.default.temporaryDirectory
             .appending(path: "TwitchDownloaderUITests/history.json")
         try? FileManager.default.removeItem(at: historyURL)
-        return AppEnvironment(defaults: defaults, runner: StubCommandRunner(), locator: locator,
-                              history: HistoryStore(fileURL: historyURL), isUITesting: true)
+        // The stub "writes" downloads into memory, and the queue checks and moves them there.
+        let files = InMemoryJobFiles()
+        return AppEnvironment(defaults: defaults, runner: StubCommandRunner(files: files), locator: locator,
+                              history: HistoryStore(fileURL: historyURL), isUITesting: true, files: files.jobFiles)
     }
 
     var settings: AppSettings { AppSettings(defaults: defaults) }
