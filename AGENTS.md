@@ -124,8 +124,13 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Exit codes are normalised shell-style: a signal death is `128 + signal` (CLI crash = SIGABRT = 134).
 - `ProcessCommandRunner` finishes its stream only after both pipes hit EOF and the process exits
   (with a 2 s drain timeout in case a grandchild holds a pipe open).
-- Cancel = cancel the consuming `Task`; the runner sends SIGTERM to the CLI and all descendants
-  (found with `proc_listchildpids`), then SIGKILL after 3 s.
+- Cancel = `CommandRunner.terminate(requestID)`: SIGTERM to the CLI's process group and every
+  descendant (`proc_listchildpids`), SIGKILL after 3 s. `Process` makes the CLI a process-group
+  leader and ffmpeg inherits the group, so the group signal also reaches a child that outlived
+  the CLI. The stream keeps going until the process has exited; only then does the queue clean
+  up and start the next job. The CLI exits **143** on SIGTERM, so an exit code of 0 means it
+  finished on its own: that job is Done even if a cancel arrived while its output drained.
+  Cancelling the consuming `Task` still terminates the tree, as a fallback.
 - `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
   previous log line, so the log panel shows one line per phase.
 - A killed CLI never cleans up after itself, so the queue does:
@@ -135,9 +140,13 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   - On cancel, the output file is deleted **only if it didn't exist when the job started**
     (never touches a pre-existing file). Failed jobs keep their output for inspection.
   - Quitting: macOS does not kill child processes when an app exits. `AppDelegate` asks for
-    confirmation while a job runs, then `JobQueue.cancelAllForTermination()` sends SIGTERM and
-    deletes the running job's segment cache and partial output **synchronously** (the async
-    post-cancel cleanup never runs during termination).
+    confirmation while a job runs, then `JobQueue.cancelAllForTermination()` calls
+    `runner.terminateAll(timeout: 3)`: SIGTERM to every tree the runner started (downloads *and*
+    Get Info, which shares the runner), wait, SIGKILL survivors, all **synchronously** (a
+    scheduled SIGKILL would die with the app). Then it deletes the running job's segment cache and
+    partial output (the async post-cancel cleanup never runs during termination). Task
+    cancellation isn't used here: it only signals the CLI at once if the task is suspended inside
+    the stream's `next()`.
   - At launch, `AppEnvironment.live()` runs `JobTempFolders.sweep()`: it deletes `<pid>` folders
     whose process is gone (the queue is in-memory, so they're from a crash or force quit) and
     keeps those of running instances. The unit-test host is the app itself, so the sweep runs

@@ -161,11 +161,63 @@ struct JobQueueTests {
         #expect(await eventually { job.progress == 0.1 })
 
         queue.cancelCurrent()
+        #expect(job.statusText == "Cancelling…")
         await queue.waitUntilIdle()
 
         #expect(job.status == .cancelled)
-        #expect(runner.cancellations == 1)
+        #expect(runner.terminations == [runner.requests[0].id])
+        #expect(runner.cancellations == 0, "cancel terminates the process; it doesn't abandon the stream")
         #expect(queue.currentJob == nil)
+    }
+
+    /// A8: the next job used to start while the cancelled CLI was still alive.
+    @Test func nextJobWaitsForTheCancelledProcessToExit() async {
+        let runner = FakeCommandRunner(.runUntilExit([.stdout("[STATUS] - Downloading 1% [2/4]")]), .events([.exited(0)]))
+        let queue = makeQueue(runner)
+        let first = queue.enqueue(clip("a.mp4"), title: "a")
+        let second = queue.enqueue(clip("b.mp4"), title: "b")
+        #expect(await eventually { first.progress == 0.01 })
+
+        queue.cancel(first)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(first.status == .running, "still exiting")
+        #expect(second.status == .queued)
+        #expect(runner.requests.count == 1)
+
+        runner.exit(143)
+        await queue.waitUntilIdle()
+        #expect(first.status == .cancelled)
+        #expect(second.status == .done)
+    }
+
+    /// A6: a CLI that already exited 0 finished the download, even if a cancel arrived while
+    /// its last output drained. (The real CLI exits 143 on SIGTERM.)
+    @Test func cancelAfterTheCLIFinishedKeepsTheJobDone() async {
+        let runner = FakeCommandRunner(.runUntilExit([.stdout("[STATUS] - Downloading Clip 100%")]))
+        let queue = makeQueue(runner)
+        let job = queue.enqueue(clip(), title: "x")
+        #expect(await eventually { job.progress == 1 })
+
+        queue.cancel(job)
+        runner.exit(0)
+        await queue.waitUntilIdle()
+        #expect(job.status == .done)
+    }
+
+    /// A16: cancelled before its task ran: no CLI launch, and Cancelled rather than Failed.
+    @Test func cancelBeforeSetupLaunchesNothing() async {
+        let runner = FakeCommandRunner()
+        let queue = JobQueue(runner: runner, makeContext: { _ in throw JobSetupError(message: "CLI missing") },
+                             fileExists: { _ in false }, prepareDirectory: { _ in })
+        var finished: [DownloadJob.Status] = []
+        queue.onJobFinished = { finished.append($0.status) }
+        let job = queue.enqueue(clip(), title: "x")
+        queue.cancelCurrent() // same main-actor turn: the job's task hasn't started yet
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .cancelled)
+        #expect(runner.requests.isEmpty)
+        #expect(finished == [.cancelled])
     }
 
     @Test func cancelQueuedJobNeverRuns() async {
@@ -177,6 +229,7 @@ struct JobQueueTests {
 
         queue.cancel(second)
         #expect(second.status == .cancelled)
+        #expect(await eventually { runner.requests.count == 1 }) // first has launched
         queue.cancel(first)
         await queue.waitUntilIdle()
 
@@ -192,8 +245,7 @@ struct JobQueueTests {
         #expect(await eventually { running.progress == 0.01 })
 
         queue.cancelAll()
-        // The runner's termination handler fires synchronously, which is what quitting relies on.
-        #expect(runner.cancellations == 1)
+        #expect(runner.terminations.count == 1)
         await queue.waitUntilIdle()
 
         #expect(running.status == .cancelled)
@@ -388,8 +440,9 @@ struct JobQueueTests {
         fs.add("/tmp/out/vod.mp4")
 
         queue.cancelAllForTermination()
-        // No awaiting: the app is about to exit, so cleanup must already have happened.
-        #expect(runner.cancellations == 1)
+        // No awaiting: the app is about to exit, so the processes must already be stopped
+        // and the cleanup done.
+        #expect(runner.terminateAllCalls == 1)
         #expect(fs.removed.contains("/tmp/out/vod.mp4"))
         #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
         await queue.waitUntilIdle()

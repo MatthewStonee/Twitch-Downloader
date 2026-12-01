@@ -7,22 +7,35 @@ import Foundation
 /// - stdout and stderr are read as they arrive and split into lines (`\r` or `\n`).
 /// - The stream finishes only after both pipes reach EOF *and* the process exits, so
 ///   the last lines are never lost.
-/// - On cancel: SIGTERM to the process and its descendants (the CLI runs ffmpeg as a
-///   child), then SIGKILL after a grace period.
+/// - `terminate(_:)` / stream cancellation: SIGTERM to the process tree (the CLI runs ffmpeg
+///   as a child), then SIGKILL after a grace period. See `ProcessTerminator`.
 nonisolated final class ProcessCommandRunner: CommandRunner {
     let killGracePeriod: TimeInterval
     /// How long to keep waiting for pipe EOF after the process exits. A grandchild
     /// that inherited the pipe could otherwise hold the stream open.
     let drainTimeout: TimeInterval
+    /// Every run whose stream hasn't finished yet, for `terminate` and `terminateAll`.
+    private let registry = ProcessRegistry()
 
     init(killGracePeriod: TimeInterval = 3, drainTimeout: TimeInterval = 2) {
         self.killGracePeriod = killGracePeriod
         self.drainTimeout = drainTimeout
     }
 
+    func terminate(_ requestID: UUID) {
+        guard let process = registry.process(for: requestID) else { return }
+        ProcessTerminator.terminate(process, gracePeriod: killGracePeriod)
+    }
+
+    func terminateAll(timeout: TimeInterval) {
+        ProcessTerminator.terminateAndWait(registry.all(), timeout: timeout)
+    }
+
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
         let killGracePeriod = killGracePeriod
         let drainTimeout = drainTimeout
+        let registry = registry
+        let id = request.id
         return AsyncThrowingStream(bufferingPolicy: .unbounded) { continuation in
             let process = Process()
             process.executableURL = request.executableURL
@@ -36,9 +49,12 @@ nonisolated final class ProcessCommandRunner: CommandRunner {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
+            // Registered until the stream finishes (not just until the process exits), so a
+            // terminate during the drain window still reaches a child holding a pipe open.
             let collector = OutputCollector(
                 continuation: continuation,
-                handles: [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading]
+                handles: [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading],
+                onFinish: { registry.remove(id) }
             )
 
             stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
@@ -61,9 +77,13 @@ nonisolated final class ProcessCommandRunner: CommandRunner {
                 }
             }
 
+            // Before `run()`: a process that exits at once would otherwise finish (and
+            // unregister) before it was registered.
+            registry.add(process, for: id)
             do {
                 try process.run()
             } catch {
+                registry.remove(id)
                 collector.abandon()
                 continuation.finish(throwing: CommandRunnerError.launchFailed(error.localizedDescription))
             }
@@ -88,10 +108,13 @@ nonisolated private final class OutputCollector: @unchecked Sendable {
     private var openPipes: Set<Source> = [.stdout, .stderr]
     private var exitCode: Int32?
     private var finished = false
+    private let onFinish: @Sendable () -> Void
 
-    init(continuation: AsyncThrowingStream<CommandEvent, Error>.Continuation, handles: [FileHandle]) {
+    init(continuation: AsyncThrowingStream<CommandEvent, Error>.Continuation, handles: [FileHandle],
+         onFinish: @escaping @Sendable () -> Void) {
         self.continuation = continuation
         self.handles = handles
+        self.onFinish = onFinish
     }
 
     func receive(_ data: Data, from source: Source) {
@@ -149,26 +172,72 @@ nonisolated private final class OutputCollector: @unchecked Sendable {
         guard !finished, openPipes.isEmpty, let exitCode else { return }
         finished = true
         handles.forEach { $0.readabilityHandler = nil }
+        onFinish()
         continuation.yield(.exited(exitCode))
         continuation.finish()
     }
 }
 
+/// The runs a `ProcessCommandRunner` can still terminate.
+nonisolated private final class ProcessRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var processes: [UUID: Process] = [:]
+
+    func add(_ process: Process, for id: UUID) { lock.withLock { processes[id] = process } }
+    func remove(_ id: UUID) { lock.withLock { processes[id] = nil } }
+    func process(for id: UUID) -> Process? { lock.withLock { processes[id] } }
+    func all() -> [Process] { lock.withLock { Array(processes.values) } }
+}
+
 /// Stops a process tree: SIGTERM first, SIGKILL after a grace period.
+///
+/// `Process` starts the CLI as the leader of a new process group, and its children (ffmpeg)
+/// inherit the group. Signalling the group (`kill(-pid, …)`) therefore also reaches a child
+/// that outlived the CLI and was re-parented to launchd, out of `proc_listchildpids`' reach.
+/// The descendant walk still covers any child that moved to a group of its own.
 nonisolated enum ProcessTerminator {
 
     static func terminate(_ process: Process, gracePeriod: TimeInterval) {
-        guard process.isRunning else { return }
         let pid = process.processIdentifier
+        guard pid > 0 else { return } // never launched
+        // No `isRunning` guard: after the CLI exits, a child can still hold its pipes open.
         let children = descendants(of: pid)
-        children.forEach { kill($0, SIGTERM) }
-        kill(pid, SIGTERM)
+        send(SIGTERM, to: process, children: children)
 
         DispatchQueue.global().asyncAfter(deadline: .now() + gracePeriod) {
-            for child in children where kill(child, 0) == 0 { kill(child, SIGKILL) }
-            if process.isRunning { kill(pid, SIGKILL) }
+            send(SIGKILL, to: process, children: children.filter(isAlive))
         }
     }
+
+    /// For quitting: SIGTERM every tree, wait until they're all gone (at most `timeout`), then
+    /// SIGKILL whatever is left. Blocks the caller, which is the point: the app is about to
+    /// exit, and a SIGKILL scheduled for later would never run.
+    static func terminateAndWait(_ processes: [Process], timeout: TimeInterval) {
+        let trees = processes.filter { $0.processIdentifier > 0 }
+            .map { (process: $0, children: descendants(of: $0.processIdentifier)) }
+        guard !trees.isEmpty else { return }
+        for tree in trees { send(SIGTERM, to: tree.process, children: tree.children) }
+
+        func anyAlive() -> Bool {
+            trees.contains { tree in
+                tree.process.isRunning || groupExists(tree.process.processIdentifier)
+                    || tree.children.contains(where: isAlive)
+            }
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while anyAlive(), Date() < deadline { usleep(20_000) }
+        for tree in trees { send(SIGKILL, to: tree.process, children: tree.children.filter(isAlive)) }
+    }
+
+    private static func send(_ signal: Int32, to process: Process, children: [pid_t]) {
+        let pid = process.processIdentifier
+        children.forEach { kill($0, signal) }
+        kill(-pid, signal) // the group; ESRCH once it's empty
+        if process.isRunning { kill(pid, signal) }
+    }
+
+    static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
+    static func groupExists(_ pgid: pid_t) -> Bool { kill(-pgid, 0) == 0 }
 
     /// All descendant pids, depth first, via libproc.
     static func descendants(of root: pid_t) -> [pid_t] {

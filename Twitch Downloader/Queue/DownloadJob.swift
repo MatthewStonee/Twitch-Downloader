@@ -67,6 +67,12 @@ final class DownloadJob: Identifiable {
         progress = nil
     }
 
+    /// Cancel was requested; the CLI is being stopped (up to the runner's grace period).
+    func markStopping() {
+        statusText = "Cancelling…"
+        progress = nil
+    }
+
     func markCancelled() {
         status = .cancelled
         statusText = "Cancelled"

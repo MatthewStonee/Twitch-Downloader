@@ -86,4 +86,68 @@ struct ProcessCommandRunnerTests {
         }
         #expect(kill(childPID, 0) != 0, "child process \(childPID) survived cancellation")
     }
+
+    func waitUntilGone(_ pid: pid_t) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while kill(pid, 0) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// `terminate` stops the process but the stream keeps going until it has really exited,
+    /// so the queue can wait for that before cleaning up and starting the next job.
+    @Test func terminateKeepsTheStreamUntilTheProcessExits() async throws {
+        let runner = ProcessCommandRunner(killGracePeriod: 5)
+        let request = sh("trap 'echo bye; exit 7' TERM; echo ready; while :; do sleep 0.1; done")
+        var events: [CommandEvent] = []
+        for try await event in runner.run(request) {
+            events.append(event)
+            if event == .stdout("ready") { runner.terminate(request.id) }
+        }
+        #expect(events.contains(.stdout("bye")))
+        #expect(events.last == .exited(7))
+    }
+
+    /// Quitting can't schedule a SIGKILL for later (it would die with the app), so
+    /// `terminateAll` waits and escalates before it returns.
+    @Test func terminateAllKillsWhatIgnoresSIGTERMBeforeReturning() async throws {
+        let runner = ProcessCommandRunner()
+        let request = sh("trap '' TERM; echo ready; while :; do sleep 0.1; done")
+        var iterator = runner.run(request).makeAsyncIterator()
+        #expect(try await iterator.next() == .stdout("ready"))
+
+        let start = ContinuousClock.now
+        runner.terminateAll(timeout: 0.5)
+        #expect(ContinuousClock.now - start < .seconds(2))
+
+        var rest: [CommandEvent] = []
+        while let event = try await iterator.next() { rest.append(event) }
+        #expect(rest.last == .exited(137), "SIGKILL")
+    }
+
+    @Test func terminateAllWithNothingRunningReturnsAtOnce() {
+        let start = ContinuousClock.now
+        ProcessCommandRunner().terminateAll(timeout: 3)
+        #expect(ContinuousClock.now - start < .milliseconds(100))
+    }
+
+    /// A child that outlives the CLI (it holds the pipes, so the stream is still draining)
+    /// is re-parented to launchd, but still in the CLI's process group.
+    @Test func terminateReachesAChildThatOutlivedTheCLI() async throws {
+        let runner = ProcessCommandRunner(killGracePeriod: 5, drainTimeout: 10)
+        let request = sh("sleep 30 & echo $!")
+        var iterator = runner.run(request).makeAsyncIterator()
+        guard case .stdout(let line) = try await iterator.next(), let childPID = pid_t(line) else {
+            Issue.record("expected the child's pid")
+            return
+        }
+        try await Task.sleep(for: .milliseconds(300)) // the shell has exited; the stream hasn't
+
+        runner.terminate(request.id)
+        var rest: [CommandEvent] = []
+        while let event = try await iterator.next() { rest.append(event) }
+        #expect(rest.last == .exited(0))
+        try await waitUntilGone(childPID)
+        #expect(kill(childPID, 0) != 0, "child process \(childPID) survived terminate")
+    }
 }

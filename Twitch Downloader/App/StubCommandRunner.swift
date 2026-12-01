@@ -3,9 +3,20 @@ import Foundation
 /// Stand-in for the CLI in UI-test mode: answers `info` with canned JSON and fakes a
 /// short download. Never touches the network or the disk.
 nonisolated struct StubCommandRunner: CommandRunner {
+    private let running = StubRuns()
+
+    /// Like a CLI that exits on SIGTERM: ends the run with the shell-style 143.
+    func terminate(_ requestID: UUID) {
+        running.stop(requestID)
+    }
+
+    func terminateAll(timeout: TimeInterval) {
+        running.stopAll()
+    }
 
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
-        AsyncThrowingStream { continuation in
+        let running = running
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 if request.arguments.first == "info" {
                     let isVOD = request.arguments.dropFirst(2).first?.allSatisfy(\.isNumber) ?? false
@@ -37,7 +48,15 @@ nonisolated struct StubCommandRunner: CommandRunner {
                 continuation.yield(.exited(0))
                 continuation.finish()
             }
-            continuation.onTermination = { _ in task.cancel() }
+            running.add(request.id) {
+                task.cancel()
+                continuation.yield(.exited(143))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+                running.remove(request.id)
+            }
         }
     }
 
@@ -56,4 +75,26 @@ nonisolated struct StubCommandRunner: CommandRunner {
     #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="mp4a.40.2",VIDEO="audio_only"
     https://example.invalid/audio_only/index-dvr.m3u8
     """#
+}
+
+/// The stub's runs that `terminate` can still stop.
+nonisolated private final class StubRuns: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stoppers: [UUID: @Sendable () -> Void] = [:]
+
+    func add(_ id: UUID, stop: @escaping @Sendable () -> Void) { lock.withLock { stoppers[id] = stop } }
+    func remove(_ id: UUID) { lock.withLock { stoppers[id] = nil } }
+
+    func stop(_ id: UUID) {
+        let stop = lock.withLock { stoppers.removeValue(forKey: id) }
+        stop?()
+    }
+
+    func stopAll() {
+        let all = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { stoppers.removeAll() }
+            return Array(stoppers.values)
+        }
+        all.forEach { $0() }
+    }
 }

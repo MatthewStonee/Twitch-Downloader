@@ -29,6 +29,8 @@ final class JobQueue {
     @ObservationIgnored var onJobFinished: ((DownloadJob) -> Void)?
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
+    /// The running job's CLI run, once launched; what `cancel` asks the runner to terminate.
+    @ObservationIgnored private var currentRequestID: UUID?
     /// What the running job would clean up after a cancel; used when the app quits, because
     /// the async cleanup after the cancel never gets to run then.
     @ObservationIgnored private var activeCleanup: (job: DownloadJob, outputExisted: Bool, temp: URL?)?
@@ -68,13 +70,19 @@ final class JobQueue {
         return job
     }
 
+    /// A queued job is cancelled at once. A running one is asked to stop: the runner sends
+    /// SIGTERM (SIGKILL after a grace period) and the job keeps consuming output until the
+    /// process has really exited. Only then does it clean up and let the next job start, so a
+    /// dying CLI never overlaps the next one or writes into files already deleted.
     func cancel(_ job: DownloadJob) {
         switch job.status {
         case .queued:
             job.markCancelled()
-        case .running where job === currentJob:
+        case .running where job === currentJob && !job.cancelRequested:
             job.cancelRequested = true
-            currentTask?.cancel()
+            job.markStopping()
+            // Not launched yet: `execute` checks `cancelRequested` before it starts anything.
+            if let currentRequestID { runner.terminate(currentRequestID) }
         default:
             break
         }
@@ -90,12 +98,18 @@ final class JobQueue {
         cancelCurrent()
     }
 
-    /// For app termination: cancels everything (the running CLI gets SIGTERM synchronously
-    /// through the stream's termination handler) and immediately deletes the running job's
-    /// segment cache and partial output, since the process is about to exit.
-    func cancelAllForTermination() {
+    /// For app termination: cancels everything, stops every process the runner started and
+    /// waits (at most `timeout`) for them to exit, then deletes the running job's segment
+    /// cache and partial output, since the asynchronous cleanup never runs while the app exits.
+    ///
+    /// The runner is shared with `InfoFetcher`, so this also stops a running Get Info.
+    func cancelAllForTermination(timeout: TimeInterval = 3) {
         let cleanup = activeCleanup
-        cancelAll()
+        for job in jobs where job.status == .queued { job.markCancelled() }
+        currentJob?.cancelRequested = true
+        // Not task cancellation: that only signals the CLI right away if the task happens to be
+        // suspended inside the stream's `next()`, and quitting can't wait for it to get there.
+        runner.terminateAll(timeout: timeout)
         guard let cleanup else { return }
         if let temp = cleanup.temp { try? removeItem(temp) }
         if !cleanup.outputExisted, fileExists(cleanup.job.outputURL) { try? removeItem(cleanup.job.outputURL) }
@@ -133,6 +147,11 @@ final class JobQueue {
     }
 
     private func execute(_ job: DownloadJob) async {
+        // Cancelled between being marked running and this task starting: launch nothing.
+        guard !job.cancelRequested else {
+            job.markCancelled()
+            return
+        }
         let context: JobContext
         do {
             context = try makeContext(job.options)
@@ -180,6 +199,8 @@ final class JobQueue {
         )
         job.recordCommand(request)
 
+        currentRequestID = request.id
+        defer { currentRequestID = nil }
         var exitCode: Int32?
         do {
             for try await event in runner.run(request) {
@@ -196,7 +217,11 @@ final class JobQueue {
             }
         }
 
-        if job.cancelRequested || Task.isCancelled {
+        if exitCode == 0 {
+            // Finished on its own: the CLI exits 143 on SIGTERM, so 0 means the download was
+            // complete even if a cancel arrived while its last output was still draining.
+            job.finish(exitCode: 0)
+        } else if job.cancelRequested || Task.isCancelled {
             if !outputExisted, fileExists(job.outputURL), (try? removeItem(job.outputURL)) != nil {
                 job.note("Removed the partial file \(job.outputURL.path(percentEncoded: false)).")
             }
