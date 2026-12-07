@@ -298,6 +298,25 @@ struct ValidationTests {
         #expect(result.issues == form.validate().issues)
     }
 
+    // MARK: VOD compression
+
+    @Test func compressionGoesOnTheVideoNotTheChat() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/v.mp4")
+        let jobs = try #require(form.validateJobs(chat: CompanionChat(), compression: .small).value)
+        guard jobs.count == 2, case .chatDownload = jobs[0], case .video(let video) = jobs[1] else {
+            Issue.record("expected [chat, video], got \(jobs.map(\.kindName))"); return
+        }
+        #expect(video.compression == .small)
+    }
+
+    @Test func audioOnlyIsNeverCompressed() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/v.m4a", quality: .audioOnly)
+        guard case .video(let video) = try #require(form.validate(compression: .balanced).value) else {
+            Issue.record("expected a VOD job"); return
+        }
+        #expect(video.compression == nil)
+    }
+
     // MARK: Chat download
 
     @Test func chatAcceptsVODsAndClips() {

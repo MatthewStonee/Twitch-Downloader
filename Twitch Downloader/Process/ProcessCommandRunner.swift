@@ -85,7 +85,8 @@ nonisolated final class ProcessCommandRunner: CommandRunner {
             } catch {
                 registry.remove(id)
                 collector.abandon()
-                continuation.finish(throwing: CommandRunnerError.launchFailed(error.localizedDescription))
+                continuation.finish(throwing: CommandRunnerError.launchFailed(
+                    error.localizedDescription, program: request.executableURL.lastPathComponent))
             }
         }
     }

@@ -47,9 +47,18 @@ final class DownloadJob: Identifiable {
     /// The exact command that ran, shell-quoted (for "Copy Command").
     private(set) var commandLine: String?
     @ObservationIgnored var cancelRequested = false
+    /// True while ffmpeg compresses the finished download (the VOD tab's Compress option).
+    private(set) var isCompressing = false
+    /// How much smaller the compressed file is, once it has replaced the original.
+    private(set) var compressionResult: CompressionResult?
+    /// Why a job with Compress on kept the uncompressed download ("Not compressed: cancelled").
+    private(set) var compressionNote: String?
 
     @ObservationIgnored private var lastError: String?
     @ObservationIgnored private var crashLine: String?
+    /// The last ffmpeg stderr line that looked like an error, for the failure message.
+    @ObservationIgnored private(set) var lastFFmpegError: String?
+    @ObservationIgnored private var ffmpegProgress = FFmpegProgressParser()
     @ObservationIgnored private var nextLogID = 0
     /// Label of the progress line at the end of the log, so `\r` redraws replace it
     /// instead of adding hundreds of lines.
@@ -71,10 +80,30 @@ final class DownloadJob: Identifiable {
         progress = nil
     }
 
-    /// Cancel was requested; the CLI is being stopped (up to the runner's grace period).
+    /// Cancel was requested; the CLI (or ffmpeg) is being stopped (up to the runner's grace period).
     func markStopping() {
-        statusText = "Cancelling…"
+        statusText = isCompressing ? "Stopping compression…" : "Cancelling…"
         progress = nil
+    }
+
+    /// The download finished; ffmpeg now compresses it.
+    func beginCompressing() {
+        isCompressing = true
+        ffmpegProgress = FFmpegProgressParser()
+        lastFFmpegError = nil
+        progressPhase = FFmpegProgressUpdate.label
+        progress = nil
+        statusText = "\(FFmpegProgressUpdate.label)…"
+    }
+
+    /// - Parameters:
+    ///   - result: set when the compressed file replaced the download.
+    ///   - note: why the download was kept as it was, when it was.
+    func endCompressing(result: CompressionResult?, note: String? = nil) {
+        isCompressing = false
+        compressionResult = result
+        compressionNote = note
+        progressPhase = nil
     }
 
     func markCancelled() {
@@ -136,15 +165,7 @@ final class DownloadJob: Identifiable {
         let parsed = ProgressParser.parse(text)
         switch parsed {
         case .progress(let info):
-            progressPhase = info.label
-            progress = info.fraction
-            statusText = info.message
-            if trailingProgressLabel == info.label, !log.isEmpty {
-                log[log.count - 1].text = text
-            } else {
-                appendLog(text, isError: false)
-                trailingProgressLabel = info.label
-            }
+            updateProgress(label: info.label, fraction: info.fraction, message: info.message, logText: text)
             return
         case .status(let message):
             progressPhase = nil
@@ -165,6 +186,38 @@ final class DownloadJob: Identifiable {
         default: isStderr
         }
         appendLog(text, isError: isError)
+    }
+
+    /// ffmpeg output during the compress step. stdout is `-progress` (one log line per phase,
+    /// redrawn in place like the CLI's); stderr is ffmpeg's log, shown red only for errors.
+    func handleFFmpeg(_ line: String, isStderr: Bool) {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        guard isStderr else {
+            if let update = ffmpegProgress.consumeStdout(text) {
+                updateProgress(label: FFmpegProgressUpdate.label, fraction: update.fraction,
+                               message: update.message, logText: update.message)
+            }
+            return
+        }
+        ffmpegProgress.consumeStderr(text)
+        let isError = FFmpegProgressParser.isErrorLine(text)
+        if isError { lastFFmpegError = text }
+        appendLog(text, isError: isError)
+    }
+
+    /// A percent update: the phase's single log line is redrawn in place, so `\r` redraws (or
+    /// ffmpeg's twice-a-second reports) don't add hundreds of lines.
+    private func updateProgress(label: String, fraction: Double?, message: String, logText: String) {
+        progressPhase = label
+        progress = fraction
+        statusText = message
+        if trailingProgressLabel == label, !log.isEmpty {
+            log[log.count - 1].text = logText
+        } else {
+            appendLog(logText, isError: false)
+            trailingProgressLabel = label
+        }
     }
 
     private func appendLog(_ text: String, isError: Bool) {

@@ -54,6 +54,9 @@ nonisolated struct VideoDownloadOptions: Equatable, Codable, Sendable {
     /// Seconds from the start of the VOD.
     var trimStart: Double?
     var trimEnd: Double?
+    /// Re-encode to HEVC after downloading (see `CompressionQuality`); nil keeps Twitch's file.
+    /// Optional so history written before compression existed still decodes.
+    var compression: CompressionQuality?
 }
 
 nonisolated struct ClipDownloadOptions: Equatable, Codable, Sendable {

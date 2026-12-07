@@ -33,7 +33,10 @@ final class JobQueue {
     @ObservationIgnored private var currentRequestID: UUID?
     /// What the running job would clean up after a cancel; used when the app quits, because
     /// the async cleanup after the cancel never gets to run then.
-    @ObservationIgnored private var activeCleanup: (job: DownloadJob, staging: URL, temp: URL?)?
+    @ObservationIgnored private var activeCleanup: ActiveCleanup?
+    /// Set by `cancelAllForTermination`, which has already cleaned up (or placed) the running
+    /// job's files; the job's own post-run handling then leaves the files alone.
+    @ObservationIgnored private var isTerminating = false
     @ObservationIgnored private let runner: any CommandRunner
     @ObservationIgnored private let makeContext: (JobOptions) throws -> JobContext
     @ObservationIgnored private let files: JobFiles
@@ -92,8 +95,12 @@ final class JobQueue {
     /// cache and partial output, since the asynchronous cleanup never runs while the app exits.
     ///
     /// The runner is shared with `InfoFetcher`, so this also stops a running Get Info.
+    ///
+    /// While a finished download is being compressed, quitting keeps the download: the partial
+    /// encode is deleted and the download moves into place (one rename), like a cancel then.
     func cancelAllForTermination(timeout: TimeInterval = 3) {
         let cleanup = activeCleanup
+        isTerminating = true
         for job in jobs where job.status == .queued { job.markCancelled() }
         currentJob?.cancelRequested = true
         // Not task cancellation: that only signals the CLI right away if the task happens to be
@@ -101,6 +108,13 @@ final class JobQueue {
         runner.terminateAll(timeout: timeout)
         guard let cleanup else { return }
         if let temp = cleanup.temp { try? files.remove(temp) }
+        if let compressing = cleanup.compressing {
+            if files.exists(compressing.encode) { try? files.remove(compressing.encode) }
+            if files.exists(compressing.source) {
+                _ = try? place(compressing.source, at: compressing.destination, policy: compressing.policy)
+            }
+            return
+        }
         let written = cleanup.job.cliRenamedOutput ?? cleanup.staging
         if files.exists(written) { try? files.remove(written) }
     }
@@ -171,7 +185,7 @@ final class JobQueue {
             let dir = root.appending(path: job.id.uuidString, directoryHint: .isDirectory)
             if (try? files.createDirectory(dir)) != nil { jobTemp = dir }
         }
-        activeCleanup = (job, staging, jobTemp)
+        activeCleanup = ActiveCleanup(job: job, staging: staging, temp: jobTemp)
         defer {
             activeCleanup = nil
             if let jobTemp { try? files.remove(jobTemp) }
@@ -208,10 +222,13 @@ final class JobQueue {
         }
 
         let written = job.cliRenamedOutput ?? staging
-        if exitCode == 0 {
+        if isTerminating {
+            // `cancelAllForTermination` already dealt with the files.
+            job.markCancelled()
+        } else if exitCode == 0 {
             // Finished on its own: the CLI exits 143 on SIGTERM, so 0 means the download was
             // complete even if a cancel arrived while its last output was still draining.
-            finishSucceeded(job, written: written, destination: destination, policy: context.collision)
+            await finishSucceeded(job, written: written, destination: destination, context: context)
         } else if job.cancelRequested || Task.isCancelled {
             if files.exists(written), (try? files.remove(written)) != nil {
                 job.note("Removed the partial file.")
@@ -227,23 +244,141 @@ final class JobQueue {
         }
     }
 
-    /// Moves a finished download into place. The CLI can exit 0 without writing anything
-    /// (chat render ignores FFmpeg's exit status), so an empty or missing file is a failure.
-    private func finishSucceeded(_ job: DownloadJob, written: URL, destination: URL, policy: CollisionPolicy) {
+    /// Moves a finished download into place, compressing it first when the job asks for it.
+    /// The CLI can exit 0 without writing anything (chat render ignores FFmpeg's exit status),
+    /// so an empty or missing file is a failure.
+    private func finishSucceeded(_ job: DownloadJob, written: URL, destination: URL, context: JobContext) async {
         guard let size = files.size(written), size > 0 else {
             if files.exists(written) { try? files.remove(written) }
             job.markFailed("TwitchDownloaderCLI reported success but didn't write \(destination.lastPathComponent).",
                            exitCode: 0)
             return
         }
-        do {
-            job.outputURL = try place(written, at: destination, policy: policy)
-            job.finish(exitCode: 0)
-        } catch {
-            job.outputURL = written
-            job.markFailed("Downloaded, but couldn't move it into place (\(error.localizedDescription)). "
-                + "It's at \(written.path(percentEncoded: false)).", exitCode: 0)
+        var file = written
+        var compressionFailure: String?
+        if case .video(let video) = job.options, let quality = video.compression {
+            let outcome = await compress(job, source: written, destination: destination, quality: quality,
+                                         context: context)
+            if isTerminating {
+                // `cancelAllForTermination` already placed the download and deleted the encode.
+                job.markCancelled()
+                return
+            }
+            switch outcome {
+            case .compressed(let encoded): file = encoded
+            case .keptOriginal: break
+            case .failed(let message): compressionFailure = message
+            }
         }
+        do {
+            job.outputURL = try place(file, at: destination, policy: context.collision)
+            if let compressionFailure {
+                job.markFailed("Downloaded, but compression failed (\(compressionFailure)). Kept the uncompressed file.",
+                               exitCode: 0)
+            } else {
+                job.finish(exitCode: 0)
+            }
+        } catch {
+            job.outputURL = file
+            job.markFailed("Downloaded, but couldn't move it into place (\(error.localizedDescription)). "
+                + "It's at \(file.path(percentEncoded: false)).", exitCode: 0)
+        }
+    }
+
+    private enum CompressionOutcome {
+        /// The smaller encode, ready to move into place; the download is gone.
+        case compressed(URL)
+        /// The download stays as it is (cancelled, or the encode wasn't smaller); the job says why.
+        case keptOriginal
+        /// The download stays as it is and the job fails with this message.
+        case failed(String)
+    }
+
+    /// Re-encodes the finished download (`source`, the CLI's staging file) to a second
+    /// job-owned file next to it, `<name>.compressing-<id>.mp4`. Neither name is the
+    /// destination, so whatever happens here, nothing at the destination is touched.
+    ///
+    /// A cancel (before or during the encode) keeps the download: it already finished, and a
+    /// long VOD shouldn't be lost to cancelling the optional step. ffmpeg exits 255 on SIGTERM,
+    /// so as with the CLI, only an exit code of 0 means the encode completed.
+    private func compress(_ job: DownloadJob, source: URL, destination: URL, quality: CompressionQuality,
+                          context: JobContext) async -> CompressionOutcome {
+        guard !job.cancelRequested else {
+            job.endCompressing(result: nil, note: "Not compressed: cancelled")
+            job.note("Cancelled before compressing; kept the uncompressed download.")
+            return .keptOriginal
+        }
+        guard let ffmpegURL = context.ffmpegURL else { return .failed("ffmpeg wasn't found") }
+        let encode = FileNamer.stagingURL(for: destination, jobID: job.id, tag: "compressing")
+        activeCleanup?.compressing = (source, encode, destination, context.collision)
+        defer { activeCleanup?.compressing = nil }
+
+        let request = CommandRequest(executableURL: ffmpegURL,
+                                     arguments: FFmpegArgumentBuilder.compress(input: source, output: encode,
+                                                                               quality: quality),
+                                     workingDirectory: context.workingDirectory)
+        job.beginCompressing()
+        job.note("$ " + request.displayString)
+        currentRequestID = request.id
+        var exitCode: Int32?
+        var runError: Error?
+        do {
+            for try await event in runner.run(request) {
+                switch event {
+                case .stdout(let line): job.handleFFmpeg(line, isStderr: false)
+                case .stderr(let line): job.handleFFmpeg(line, isStderr: true)
+                case .exited(let code): exitCode = code
+                }
+            }
+        } catch {
+            runError = error
+        }
+        guard !isTerminating else {
+            job.endCompressing(result: nil)
+            return .keptOriginal
+        }
+
+        let sourceSize = files.size(source) ?? 0
+        if exitCode == 0, let encodedSize = files.size(encode), encodedSize > 0 {
+            guard encodedSize < sourceSize else {
+                try? files.remove(encode)
+                let sizes = CompressionResult(originalBytes: Int64(sourceSize), compressedBytes: Int64(encodedSize))
+                job.endCompressing(result: nil, note: "Not compressed: the compressed file wasn't smaller")
+                job.note("The compressed file wasn't smaller than the download (\(sizes.summary)); kept the original.")
+                return .keptOriginal
+            }
+            let result = CompressionResult(originalBytes: Int64(sourceSize), compressedBytes: Int64(encodedSize))
+            do {
+                try files.remove(source)
+            } catch {
+                job.note("Couldn't delete the uncompressed download at \(source.path(percentEncoded: false)): "
+                    + error.localizedDescription)
+            }
+            job.endCompressing(result: result)
+            job.note(result.summary + ".")
+            return .compressed(encode)
+        }
+
+        if files.exists(encode) { try? files.remove(encode) }
+        if exitCode != 0, job.cancelRequested || Task.isCancelled {
+            job.endCompressing(result: nil, note: "Not compressed: cancelled")
+            job.note("Compression cancelled; kept the uncompressed download.")
+            return .keptOriginal
+        }
+        job.endCompressing(result: nil)
+        if let runError { return .failed(runError.localizedDescription) }
+        if exitCode == 0 { return .failed("ffmpeg reported success but didn't write the compressed file") }
+        if let lastError = job.lastFFmpegError { return .failed(lastError) }
+        return .failed("ffmpeg exited with code \(exitCode.map { String($0) } ?? "unknown")")
+    }
+
+    private struct ActiveCleanup {
+        var job: DownloadJob
+        var staging: URL
+        var temp: URL?
+        /// While ffmpeg compresses the finished download (`source`) into `encode`: on quit, the
+        /// download moves into place under the user's policy and the encode goes.
+        var compressing: (source: URL, encode: URL, destination: URL, policy: CollisionPolicy)?
     }
 
     /// Keep Both picks a free name now (" (1)"); Replace swaps the existing file out only now.

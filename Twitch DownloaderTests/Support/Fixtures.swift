@@ -5,7 +5,8 @@ import Testing
 /// Real TwitchDownloaderCLI 1.56.5 output, captured byte-for-byte (including `\r`)
 /// with stdout/stderr redirected to files. IPs and tokens are scrubbed.
 ///
-/// Captured with clip `BashfulHelpfulSalamanderPrimeMe` and VOD `436785577`.
+/// Captured with clip `BashfulHelpfulSalamanderPrimeMe` and VOD `436785577`. The `ffmpeg-*`
+/// captures are Homebrew ffmpeg 9.1 running the app's compress step on that VOD sample.
 enum Fixture {
 
     /// Exit codes observed when the fixtures were captured.
@@ -16,6 +17,7 @@ enum Fixture {
         "chatdownload": 0, "chatdownload-txt": 0, "chatdownload-html": 0,
         "chatrender": 0,
         "info-clip": 0, "info-vod": 0, "info-dead": 134,
+        "ffmpeg-compress": 0, "ffmpeg-compress-missing": 254,
     ]
 
     static func data(_ fileName: String) throws -> Data {
@@ -34,13 +36,15 @@ enum Fixture {
     }
 
     /// The full event stream for a capture: stdout lines, stderr lines, then the exit.
-    static func events(_ name: String) throws -> [CommandEvent] {
-        var events = try lines("\(name).stdout.txt").map(CommandEvent.stdout)
-        if url("\(name).stderr.txt") != nil {
-            events += try lines("\(name).stderr.txt").map(CommandEvent.stderr)
-        }
-        events.append(.exited(try #require(exitCodes[name])))
-        return events
+    /// `stderrFirst` puts stderr first, the order ffmpeg's input dump really arrives in.
+    static func events(_ name: String, stderrFirst: Bool = false) throws -> [CommandEvent] {
+        var stdout: [CommandEvent] = []
+        var stderr: [CommandEvent] = []
+        // An empty capture isn't kept (the sanitizer skips it), e.g. ffmpeg's stdout on a bad input.
+        if url("\(name).stdout.txt") != nil { stdout = try lines("\(name).stdout.txt").map(CommandEvent.stdout) }
+        if url("\(name).stderr.txt") != nil { stderr = try lines("\(name).stderr.txt").map(CommandEvent.stderr) }
+        #expect(!stdout.isEmpty || !stderr.isEmpty, "Missing fixture \(name)")
+        return (stderrFirst ? stderr + stdout : stdout + stderr) + [.exited(try #require(exitCodes[name]))]
     }
 
     private static func url(_ fileName: String) -> URL? {

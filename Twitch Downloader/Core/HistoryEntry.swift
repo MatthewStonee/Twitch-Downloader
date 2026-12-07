@@ -22,6 +22,9 @@ nonisolated struct HistoryEntry: Codable, Identifiable, Equatable, Sendable {
     var outcome: Outcome
     var commandLine: String?
     var logTail: [String]?
+    /// Set when the VOD was compressed and the compressed file kept. Optional, so history
+    /// written before compression existed still decodes.
+    var compression: CompressionResult?
 
     var outputURL: URL { URL(fileURLWithPath: outputPath) }
 
