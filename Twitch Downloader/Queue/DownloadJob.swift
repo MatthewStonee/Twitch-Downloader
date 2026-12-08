@@ -96,14 +96,18 @@ final class DownloadJob: Identifiable {
         statusText = "\(FFmpegProgressUpdate.label)…"
     }
 
-    /// - Parameters:
-    ///   - result: set when the compressed file replaced the download.
-    ///   - note: why the download was kept as it was, when it was.
-    func endCompressing(result: CompressionResult?, note: String? = nil) {
+    /// ffmpeg is done (or stopped); which file is kept is settled afterwards.
+    func endCompressing() {
         isCompressing = false
+        progressPhase = nil
+    }
+
+    /// - Parameters:
+    ///   - result: set once the compressed file is in place and the download deleted.
+    ///   - note: why the download was kept as it was, when it was.
+    func recordCompression(result: CompressionResult?, note: String?) {
         compressionResult = result
         compressionNote = note
-        progressPhase = nil
     }
 
     func markCancelled() {

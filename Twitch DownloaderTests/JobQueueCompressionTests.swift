@@ -41,6 +41,14 @@ struct JobQueueCompressionTests {
 
     func path(_ url: URL) -> String { url.path(percentEncoded: false) }
 
+    /// The CLI's staging file (the finished download) and ffmpeg's encode, for `vod()`.
+    func staging(_ job: DownloadJob) -> String {
+        path(FileNamer.stagingURL(for: URL(fileURLWithPath: "/tmp/out/vod.mp4"), jobID: job.id))
+    }
+    func encode(_ job: DownloadJob) -> String {
+        path(FileNamer.stagingURL(for: URL(fileURLWithPath: "/tmp/out/vod.mp4"), jobID: job.id, tag: "compressing"))
+    }
+
     // MARK: Success
 
     @Test func compressedFileReplacesTheDownload() async throws {
@@ -169,7 +177,7 @@ struct JobQueueCompressionTests {
         await queue.waitUntilIdle()
 
         #expect(job.status == .failed("Downloaded, but compression failed (Error opening input files: "
-            + "No such file or directory). Kept the uncompressed file."))
+            + "No such file or directory). Saved the uncompressed file to /tmp/out/vod.mp4."))
         #expect(job.exitCode == 0, "the download itself succeeded")
         #expect(path(job.outputURL) == "/tmp/out/vod.mp4", "Show in Finder finds the kept file")
         #expect(fs.files == ["/tmp/out/vod.mp4"])
@@ -183,7 +191,7 @@ struct JobQueueCompressionTests {
         let job = queue.enqueue(vod(), title: "VOD")
         await queue.waitUntilIdle()
         #expect(job.status == .failed("Downloaded, but compression failed (ffmpeg reported success but didn't "
-            + "write the compressed file). Kept the uncompressed file."))
+            + "write the compressed file). Saved the uncompressed file to /tmp/out/vod.mp4."))
         #expect(fs.files == ["/tmp/out/vod.mp4"])
     }
 
@@ -249,6 +257,250 @@ struct JobQueueCompressionTests {
         #expect(job.status == .done)
         #expect(fs.files == ["/tmp/out/vod.mp4"])
         #expect(fs.size(URL(fileURLWithPath: "/tmp/out/vod.mp4")) == 1_000, "the kept download replaced it")
+    }
+
+    // MARK: File operations that fail
+
+    func bytes(_ fs: FakeFileSystem, _ path: String) -> Int? { fs.size(URL(fileURLWithPath: path)) }
+
+    /// The compressed file is in place, but the download can't be deleted: no savings are claimed
+    /// while it still takes the space, and the job says exactly where it is.
+    @Test func aDownloadThatCannotBeDeletedIsReportedWithItsPath() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events(try compressEvents()))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        let staging = staging(job)
+        fs.block(staging)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .failed("Saved the compressed file to /tmp/out/vod.mp4, but couldn't remove the "
+            + "uncompressed download at \(staging) (the file is locked). Delete it to free up the space."))
+        #expect(job.exitCode == 0, "the download and the encode both worked")
+        #expect(job.compressionResult == nil, "no savings while the download is still there")
+        #expect(path(job.outputURL) == "/tmp/out/vod.mp4", "points at the usable file")
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging])
+        #expect(bytes(fs, "/tmp/out/vod.mp4") == 400)
+        #expect(bytes(fs, staging) == 1_000)
+        #expect(!job.log.contains { $0.text.hasPrefix("Compressed to") }, "no savings in the log either")
+
+        let entry = try #require(HistoryEntry(job: job, finishedAt: Date()))
+        #expect(entry.failureMessage == job.statusText)
+        #expect(entry.outputPath == "/tmp/out/vod.mp4")
+        #expect(entry.compression == nil)
+    }
+
+    @Test func anEncodeThatIsNotSmallerAndCannotBeDeletedIsReported() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events(try compressEvents()))
+        let queue = makeQueue(runner, fs: fs, encodedSize: 1_270)
+        let job = queue.enqueue(vod(), title: "VOD")
+        let encode = encode(job)
+        fs.block(encode)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .failed("Saved to /tmp/out/vod.mp4, but couldn't remove the unused compressed file "
+            + "at \(encode) (the file is locked)."))
+        #expect(bytes(fs, "/tmp/out/vod.mp4") == 1_000, "the original is saved")
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", encode])
+    }
+
+    /// Both problems are kept: the encode failed, and its partial file couldn't be deleted.
+    @Test func aFailedEncodeThatCannotBeDeletedKeepsBothReasons() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events(try Fixture.events("ffmpeg-compress-missing")))
+        let queue = makeQueue(runner, fs: fs, encodedSize: 10)
+        let job = queue.enqueue(vod(), title: "VOD")
+        let encode = encode(job)
+        fs.block(encode)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .failed("Downloaded, but compression failed (Error opening input files: No such file "
+            + "or directory). Saved the uncompressed file to /tmp/out/vod.mp4, but couldn't remove the partial "
+            + "compressed file at \(encode) (the file is locked)."))
+        #expect(bytes(fs, "/tmp/out/vod.mp4") == 1_000)
+    }
+
+    /// Replace can't swap the compressed file in (the old file is locked): nothing at the
+    /// destination changes, and both the encode and the download stay, at paths the job names.
+    @Test func aLockedReplaceDestinationKeepsBothFiles() async throws {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        fs.block("/tmp/out/vod.mp4")
+        let runner = FakeCommandRunner(.events([.exited(0)]), .events(try compressEvents()))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(vod(), title: "VOD")
+        let (staging, encode) = (staging(job), encode(job))
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .failed("Downloaded and compressed, but couldn't move the compressed file into place "
+            + "(the file is locked). It's at \(encode), and the uncompressed download is still at \(staging)."))
+        #expect(path(job.outputURL) == encode)
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging, encode])
+        #expect(bytes(fs, "/tmp/out/vod.mp4") == 5, "the existing file is untouched")
+        #expect(bytes(fs, encode) == 400)
+        #expect(bytes(fs, staging) == 1_000)
+        #expect(job.compressionResult == nil)
+    }
+
+    @Test func aLockedReplaceDestinationAfterACancelKeepsTheDownload() async throws {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        fs.block("/tmp/out/vod.mp4")
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        let staging = staging(job)
+        #expect(job.status == .failed("Downloaded, but couldn't move it into place (the file is locked). "
+            + "It's at \(staging)."))
+        #expect(path(job.outputURL) == staging)
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging], "the partial encode is gone")
+        #expect(bytes(fs, staging) == 1_000)
+    }
+
+    // MARK: Quitting with files that won't move
+
+    /// The real flow: quit, the destination is locked, the user frees it and retries.
+    @Test func quitWithALockedDestinationRetriesUntilTheDownloadIsPlaced() async {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        fs.block("/tmp/out/vod.mp4")
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+        let staging = staging(job)
+
+        var asked: [[String]] = []
+        let quits = queue.stopForQuit { problems in
+            asked.append(problems)
+            fs.unblock("/tmp/out/vod.mp4") // the user closes whatever held it
+            return .retry
+        }
+
+        #expect(quits)
+        #expect(asked == [["Couldn't move the download into place (the file is locked). It's at \(staging)."]])
+        #expect(fs.files == ["/tmp/out/vod.mp4"], "placed on the retry; the encode went the first time")
+        #expect(bytes(fs, "/tmp/out/vod.mp4") == 1_000)
+        #expect(fs.replaced == ["/tmp/out/vod.mp4"])
+
+        await queue.waitUntilIdle()
+        #expect(job.status == .cancelled, "interrupted by quitting, so not recorded in history")
+        #expect(fs.files == ["/tmp/out/vod.mp4"])
+    }
+
+    /// Keep Both already placed the download as "vod (1).mp4"; only the encode's deletion fails.
+    /// Retrying must not place it again (as "vod (2).mp4").
+    @Test func retryingAfterKeepBothNeverMakesASecondCopy() async {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+        let encode = encode(job)
+        fs.block(encode)
+
+        var attempts = 0
+        let quits = queue.stopForQuit { problems in
+            attempts += 1
+            #expect(problems == ["Couldn't remove the partial compressed file at \(encode) (the file is locked)."])
+            if attempts == 2 { fs.unblock(encode) }
+            return .retry
+        }
+
+        #expect(quits)
+        #expect(attempts == 2)
+        #expect(fs.files == ["/tmp/out/vod (1).mp4", "/tmp/out/vod.mp4"])
+        #expect(fs.moved.count == 1, "placed once: \(fs.moved)")
+        #expect(path(job.outputURL) == "/tmp/out/vod (1).mp4")
+    }
+
+    /// Stay Open: the job ends failed, pointing at the download, history records it, and the
+    /// queue runs the next download normally.
+    @Test func stayOpenRecordsWhereTheDownloadIsAndTheQueueGoesOn() async {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        fs.block("/tmp/out/vod.mp4")
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]),
+                                       .events([.exited(0)]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        var recorded: [DownloadJob] = []
+        queue.onJobFinished = { recorded.append($0) }
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+        let staging = staging(job)
+
+        #expect(!queue.stopForQuit { _ in .stayOpen })
+        let message = "Interrupted by quitting. Couldn't move the download into place (the file is locked). "
+            + "It's at \(staging)."
+        #expect(job.status == .failed(message))
+        #expect(path(job.outputURL) == staging)
+        #expect(job.exitCode == 0, "the download itself had finished")
+        #expect(recorded.contains { $0 === job }, "history says where the download is")
+
+        await queue.waitUntilIdle()
+        #expect(job.status == .failed(message), "the job's own post-run handling doesn't overwrite it")
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging])
+
+        let next = queue.enqueue(.video(VideoDownloadOptions(videoID: "436785577",
+                                                             outputURL: URL(fileURLWithPath: "/tmp/out/next.mp4"))),
+                                 title: "Next")
+        await queue.waitUntilIdle()
+        #expect(next.status == .done, "the queue runs again")
+        #expect(fs.files.contains("/tmp/out/next.mp4"))
+    }
+
+    /// Quit Anyway leaves the files as they are, and `applicationWillTerminate` repeats nothing.
+    @Test func quitAnywayLeavesTheFilesAndRecordsWhereTheyAre() async {
+        let fs = FakeFileSystem()
+        fs.add("/tmp/out/vod.mp4", size: 5)
+        fs.block("/tmp/out/vod.mp4")
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]))
+        let queue = makeQueue(runner, fs: fs, collision: .overwrite)
+        var recorded: [DownloadJob] = []
+        queue.onJobFinished = { recorded.append($0) }
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+        let staging = staging(job)
+
+        var asks = 0
+        #expect(queue.stopForQuit { _ in asks += 1; return .quitAnyway })
+        #expect(asks == 1)
+        #expect(recorded.contains { $0 === job })
+        if case .failed = job.status {} else { Issue.record("expected a failure, got \(job.status)") }
+
+        fs.unblock("/tmp/out/vod.mp4")
+        #expect(queue.cancelAllForTermination().isEmpty)
+        #expect(runner.terminateAllCalls == 1, "processes were stopped once")
+        #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging], "nothing more is tried once the user chose")
+        await queue.waitUntilIdle()
+    }
+
+    /// Jobs queued behind the compressing one are cancelled, and the task that resumes after
+    /// ffmpeg is stopped neither redoes the file work nor starts them.
+    @Test func quittingNeverStartsTheNextJob() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(0)]), .hangAfter([.stdout("progress=continue")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        let queued = queue.enqueue(vod(nil), title: "Queued")
+        #expect(await eventually { job.isCompressing && runner.requests.count == 2 })
+
+        #expect(queue.stopForQuit { _ in
+            Issue.record("nothing to ask about")
+            return .quitAnyway
+        })
+        await queue.waitUntilIdle()
+        #expect(runner.requests.count == 2)
+        #expect(queued.status == .cancelled)
+        #expect(job.status == .cancelled)
+        #expect(fs.files == ["/tmp/out/vod.mp4"])
+        #expect(fs.moved.count == 1)
     }
 
     // MARK: History

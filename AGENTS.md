@@ -121,19 +121,26 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   so it is a phase of the VOD job, not a separate job (a separate job couldn't know the Keep Both
   name). After the CLI exits 0 with a non-empty staging file, `JobQueue.compress` runs ffmpeg
   (`FFmpegArgumentBuilder.compress`) from `X.partial-<id>.mp4` to `X.compressing-<id>.mp4`
-  (`FileNamer.stagingURL(…, tag: "compressing")`). The kept file then moves into place with the
-  usual policy. Outcomes:
-  - Smaller: the download is deleted. `DownloadJob.compressionResult` gets both sizes, and
-    `HistoryEntry.compression` keeps them, because the original is gone and can't be measured
-    later. Rows show "Compressed to X from Y (N% smaller)" (`CompressionSummaryLabel`), and the
-    activity strip shows "Finished · N% smaller".
-  - Not smaller: the encode is deleted and the download kept (`compressionNote`). This happens above
-    about q65, where HEVC can be bigger than Twitch's H.264.
+  (`FileNamer.stagingURL(…, tag: "compressing")`). `compress` only decides which file to keep;
+  `JobQueue.settle` then moves it into place with the usual policy and only **after** that deletes
+  the other copy, so a failed move never costs the fallback. Outcomes:
+  - Smaller: the encode is placed, then the download deleted. Only once it's gone does
+    `DownloadJob.compressionResult` get both sizes; `HistoryEntry.compression` keeps them, because
+    the original can't be measured later. Rows show "Compressed to X from Y (N% smaller)"
+    (`CompressionSummaryLabel`), and the activity strip shows "Finished · N% smaller".
+  - Not smaller: the download is kept and the encode deleted (`compressionNote`). See the presets
+    below for when this happens.
   - Cancel before or during the encode, or quit during it: the finished download is kept and the job
     is **Done** ("Not compressed: cancelled"). That is the user's choice, so a long download isn't
-    lost to the optional step. On quit, `cancelAllForTermination` places it synchronously.
+    lost to the optional step. On quit, see "Quitting" under Process handling.
   - ffmpeg fails: the download is kept, and the job fails with "Downloaded, but compression failed
-    (…)" and exit code 0.
+    (…). Saved the uncompressed file to <path>." and exit code 0.
+  - A file step fails (placing, e.g. Replace onto a locked file, or deleting the other copy): the
+    job fails with exit code 0, `outputURL` points at the usable file, and the message names the
+    exact path of every file left behind ("Saved the compressed file to X, but couldn't remove the
+    uncompressed download at Y (…)"). No savings are shown while the download still takes the
+    space. If the compressed file can't be placed, both it and the download stay at their staging
+    names. Several problems (ffmpeg failed *and* its partial can't be deleted) are all reported.
 
   Presets are `-q:v` 60/55/50 for `hevc_videotoolbox`, calibrated 2026-12-07 with VMAF against 1080p
   samples of VOD 436785577: about 94/92/88. Savings were 30–67% / 43–73% / 61–81% (busy trailers
@@ -172,7 +179,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   TEST_RUNNER_TD_INTEGRATION=1 xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test -only-testing:"Twitch DownloaderTests/RealCLIFileSafetyTests"
   ```
 - `JobQueueCompressionTests` covers the compress phase with `FakeCommandRunner` (CLI script, then
-  ffmpeg script) and `FakeFileSystem` sizes. In UI-test mode the stub fakes ffmpeg (it detects
+  ffmpeg script) and `FakeFileSystem` sizes. `FakeFileSystem.block(_:)` makes every operation on a
+  path throw, like a locked file (`unblock` frees it for a retry); the file-failure and quit
+  tests (Retry, Stay Open, Quit Anyway) use it. In UI-test mode the stub fakes ffmpeg (it detects
   `-progress`) and writes half the input's size, so the rows read "50% smaller".
 - UI tests drive the real mouse and keyboard: if another app comes to the front mid-run, clicks
   miss (or land in that app). Run them while the Mac is otherwise idle.
@@ -211,13 +220,23 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     replaces nothing); an empty one is deleted. A crash or force quit can leave a visible
     `*.partial-*` file in the destination folder.
   - Quitting: macOS does not kill child processes when an app exits. `AppDelegate` asks for
-    confirmation while a job runs, then `JobQueue.cancelAllForTermination()` calls
+    confirmation while a job runs, then, still inside `applicationShouldTerminate` (so it can show
+    an alert), calls `JobQueue.stopForQuit`. That runs `cancelAllForTermination()`, which calls
     `runner.terminateAll(timeout: 3)`: SIGTERM to every tree the runner started (downloads *and*
     Get Info, which shares the runner), wait, SIGKILL survivors, all **synchronously** (a
-    scheduled SIGKILL would die with the app). Then it deletes the running job's segment cache and
-    partial output (the async post-cancel cleanup never runs during termination). Task
-    cancellation isn't used here: it only signals the CLI at once if the task is suspended inside
-    the stream's `next()`.
+    scheduled SIGKILL would die with the app). Then it deals with the running job's files (the
+    async post-cancel cleanup never runs during termination): while downloading, it deletes the
+    segment cache and partial output; while compressing, it places the finished download, then
+    deletes the partial encode. Task cancellation isn't used here: it only signals the CLI at
+    once if the task is suspended inside the stream's `next()`.
+    If a file step fails, an alert lists each leftover path with **Retry** (default), **Stay Open**
+    (Esc) and **Quit Anyway**. Retry repeats only the steps that failed (`QuitCleanup`): a download
+    already placed as `name (1).mp4` is never placed again. Stay Open and Quit Anyway end the job
+    as failed ("Interrupted by quitting. …", `outputURL` = the download) and record it, so History
+    says where the file is. Stay Open also lets the queue run again. Jobs stopped by quitting are
+    in `stoppedByQuit`, so their task, when it resumes, leaves the files alone, and no job starts
+    while quitting. `applicationWillTerminate` calls `cancelAllForTermination()` again only for
+    quits that skipped all this (UI-test mode); a second call does nothing.
   - At launch, `AppEnvironment.live()` runs `JobTempFolders.sweep()`: it deletes `<pid>` folders
     whose process is gone (the queue is in-memory, so they're from a crash or force quit) and
     keeps those of running instances. The unit-test host is the app itself, so the sweep runs

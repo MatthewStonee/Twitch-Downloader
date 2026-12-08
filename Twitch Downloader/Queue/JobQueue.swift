@@ -34,9 +34,14 @@ final class JobQueue {
     /// What the running job would clean up after a cancel; used when the app quits, because
     /// the async cleanup after the cancel never gets to run then.
     @ObservationIgnored private var activeCleanup: ActiveCleanup?
-    /// Set by `cancelAllForTermination`, which has already cleaned up (or placed) the running
-    /// job's files; the job's own post-run handling then leaves the files alone.
-    @ObservationIgnored private var isTerminating = false
+    /// Set by `cancelAllForTermination`: no job starts while the app quits. Cleared if the user
+    /// chooses to stay open after all (`stopForQuit`).
+    @ObservationIgnored private var isQuitting = false
+    /// Jobs that quitting stopped and whose files it dealt with (cleaned up or placed); their
+    /// own post-run handling then leaves the files alone.
+    @ObservationIgnored private var stoppedByQuit: Set<DownloadJob.ID> = []
+    /// File work for the stopped job that failed while quitting, kept for a retry.
+    @ObservationIgnored private var quitCleanup: QuitCleanup?
     @ObservationIgnored private let runner: any CommandRunner
     @ObservationIgnored private let makeContext: (JobOptions) throws -> JobContext
     @ObservationIgnored private let files: JobFiles
@@ -91,32 +96,133 @@ final class JobQueue {
     }
 
     /// For app termination: cancels everything, stops every process the runner started and
-    /// waits (at most `timeout`) for them to exit, then deletes the running job's segment
-    /// cache and partial output, since the asynchronous cleanup never runs while the app exits.
+    /// waits (at most `timeout`) for them to exit, then deals with the running job's files,
+    /// since the asynchronous cleanup never runs while the app exits:
+    /// - while downloading, its segment cache and partial output are deleted;
+    /// - while compressing, the finished download moves into place (under the user's collision
+    ///   policy, like a cancel then) and the partial encode is deleted.
     ///
     /// The runner is shared with `InfoFetcher`, so this also stops a running Get Info.
     ///
-    /// While a finished download is being compressed, quitting keeps the download: the partial
-    /// encode is deleted and the download moves into place (one rename), like a cancel then.
-    func cancelAllForTermination(timeout: TimeInterval = 3) {
-        let cleanup = activeCleanup
-        isTerminating = true
+    /// - Returns: the file work that failed, each with the exact path left behind; empty when
+    ///   everything was done. `stopForQuit` shows these and can retry them. Calling this again
+    ///   (`applicationWillTerminate` after `stopForQuit`) does nothing.
+    @discardableResult
+    func cancelAllForTermination(timeout: TimeInterval = 3) -> [String] {
+        guard !isQuitting else { return [] }
+        isQuitting = true
         for job in jobs where job.status == .queued { job.markCancelled() }
-        currentJob?.cancelRequested = true
+        if let currentJob {
+            currentJob.cancelRequested = true
+            stoppedByQuit.insert(currentJob.id)
+        }
         // Not task cancellation: that only signals the CLI right away if the task happens to be
         // suspended inside the stream's `next()`, and quitting can't wait for it to get there.
         runner.terminateAll(timeout: timeout)
-        guard let cleanup else { return }
+        guard let cleanup = activeCleanup else { return [] }
+        activeCleanup = nil
+        // A cache left behind goes with the next launch's sweep (`JobTempFolders`).
         if let temp = cleanup.temp { try? files.remove(temp) }
         if let compressing = cleanup.compressing {
-            if files.exists(compressing.encode) { try? files.remove(compressing.encode) }
-            if files.exists(compressing.source) {
-                _ = try? place(compressing.source, at: compressing.destination, policy: compressing.policy)
-            }
-            return
+            quitCleanup = QuitCleanup(job: cleanup.job,
+                                      placement: (compressing.source, compressing.destination, compressing.policy),
+                                      keepsDownload: true,
+                                      removals: [(compressing.encode, "the partial compressed file")])
+        } else {
+            quitCleanup = QuitCleanup(job: cleanup.job, placement: nil, keepsDownload: false,
+                                      removals: [(cleanup.job.cliRenamedOutput ?? cleanup.staging,
+                                                  "the partial download")])
         }
-        let written = cleanup.job.cliRenamedOutput ?? cleanup.staging
-        if files.exists(written) { try? files.remove(written) }
+        return runQuitCleanup()
+    }
+
+    /// What to do when quitting couldn't deal with the running job's files.
+    nonisolated enum QuitChoice: Sendable {
+        /// Try the steps that failed again.
+        case retry
+        /// Don't quit. The job ends failed, saying where its files are, and the queue runs again.
+        case stayOpen
+        /// Quit and leave the files where they are; the job's history entry says where.
+        case quitAnyway
+    }
+
+    /// Quitting, as `AppDelegate` does it: `cancelAllForTermination`, then, for as long as some of
+    /// the running job's file work fails (a locked file, a full disk), `ask` decides what to do
+    /// about the problems it's given, which name the exact paths left behind.
+    ///
+    /// Retry repeats only the steps that failed: a download already moved into place (under Keep
+    /// Both, as `name (1).mp4`) is never placed again. Stay Open and Quit Anyway end the job as
+    /// failed with those paths and record it, so the queue row and history say where the file is.
+    ///
+    /// - Returns: whether the app should quit.
+    func stopForQuit(timeout: TimeInterval = 3, ask: ([String]) -> QuitChoice) -> Bool {
+        var problems = cancelAllForTermination(timeout: timeout)
+        while !problems.isEmpty {
+            switch ask(problems) {
+            case .retry:
+                problems = runQuitCleanup()
+            case .quitAnyway:
+                giveUpQuitCleanup(problems)
+                return true
+            case .stayOpen:
+                giveUpQuitCleanup(problems)
+                isQuitting = false
+                startNextIfIdle()
+                return false
+            }
+        }
+        return true
+    }
+
+    /// The quit file work still pending. A step that fails stays pending (and is reported); one
+    /// that succeeds is never repeated.
+    private func runQuitCleanup() -> [String] {
+        guard var work = quitCleanup else { return [] }
+        var problems: [String] = []
+        if let placement = work.placement {
+            do {
+                if files.exists(placement.source) {
+                    work.job.outputURL = try place(placement.source, at: placement.destination,
+                                                   policy: placement.policy)
+                    work.job.note("Quitting: kept the uncompressed download as \(display(work.job.outputURL)).")
+                }
+                work.placement = nil
+            } catch {
+                problems.append("Couldn't move the download into place (\(error.localizedDescription)). "
+                    + "It's at \(display(placement.source)).")
+            }
+        }
+        // Partial files are no one's fallback, so they go whether or not the download is placed.
+        var stillThere: [(url: URL, name: String)] = []
+        for removal in work.removals where files.exists(removal.url) {
+            do {
+                try files.remove(removal.url)
+            } catch {
+                stillThere.append(removal)
+                problems.append("Couldn't remove \(removal.name) at \(display(removal.url)) "
+                    + "(\(error.localizedDescription)).")
+            }
+        }
+        work.removals = stillThere
+        quitCleanup = problems.isEmpty ? nil : work
+        return problems
+    }
+
+    /// Stay Open or Quit Anyway with file work undone: the job ends failed and is recorded, so
+    /// its queue row and history entry point at the file and list what's left to tidy up.
+    private func giveUpQuitCleanup(_ problems: [String]) {
+        guard let work = quitCleanup else { return }
+        quitCleanup = nil
+        if let placement = work.placement {
+            work.job.outputURL = placement.source
+        } else if !work.keepsDownload, let leftover = work.removals.first {
+            work.job.outputURL = leftover.url
+        }
+        work.job.markFailed("Interrupted by quitting. " + problems.joined(separator: " "),
+                            exitCode: work.keepsDownload ? 0 : nil)
+        // The job's task may already have ended it as cancelled (which history ignores), or may
+        // never get to (the app quits): record it here. Recording twice replaces the entry.
+        onJobFinished?(work.job)
     }
 
     func remove(_ job: DownloadJob) {
@@ -138,7 +244,7 @@ final class JobQueue {
     // MARK: Running
 
     private func startNextIfIdle() {
-        guard currentJob == nil, let next = jobs.first(where: { $0.status == .queued }) else { return }
+        guard !isQuitting, currentJob == nil, let next = jobs.first(where: { $0.status == .queued }) else { return }
         currentJob = next
         next.markRunning()
         currentTask = Task {
@@ -222,9 +328,8 @@ final class JobQueue {
         }
 
         let written = job.cliRenamedOutput ?? staging
-        if isTerminating {
-            // `cancelAllForTermination` already dealt with the files.
-            job.markCancelled()
+        if stoppedByQuit.contains(job.id) {
+            finishStoppedByQuit(job)
         } else if exitCode == 0 {
             // Finished on its own: the CLI exits 143 on SIGTERM, so 0 means the download was
             // complete even if a cancel arrived while its last output was still draining.
@@ -254,61 +359,66 @@ final class JobQueue {
                            exitCode: 0)
             return
         }
-        var file = written
-        var compressionFailure: String?
+        var file = FinishedFile(keep: written)
         if case .video(let video) = job.options, let quality = video.compression {
-            let outcome = await compress(job, source: written, destination: destination, quality: quality,
-                                         context: context)
-            if isTerminating {
-                // `cancelAllForTermination` already placed the download and deleted the encode.
-                job.markCancelled()
+            guard let compressed = await compress(job, source: written, destination: destination, quality: quality,
+                                                  context: context) else {
+                finishStoppedByQuit(job)
                 return
             }
-            switch outcome {
-            case .compressed(let encoded): file = encoded
-            case .keptOriginal: break
-            case .failed(let message): compressionFailure = message
-            }
+            file = compressed
         }
-        do {
-            job.outputURL = try place(file, at: destination, policy: context.collision)
-            if let compressionFailure {
-                job.markFailed("Downloaded, but compression failed (\(compressionFailure)). Kept the uncompressed file.",
-                               exitCode: 0)
-            } else {
-                job.finish(exitCode: 0)
-            }
-        } catch {
-            job.outputURL = file
-            job.markFailed("Downloaded, but couldn't move it into place (\(error.localizedDescription)). "
-                + "It's at \(file.path(percentEncoded: false)).", exitCode: 0)
-        }
+        settle(job, file, destination: destination, policy: context.collision)
     }
 
-    private enum CompressionOutcome {
-        /// The smaller encode, ready to move into place; the download is gone.
-        case compressed(URL)
-        /// The download stays as it is (cancelled, or the encode wasn't smaller); the job says why.
-        case keptOriginal
-        /// The download stays as it is and the job fails with this message.
-        case failed(String)
+    /// Quitting stopped this job and dealt with its files (`cancelAllForTermination`). If that
+    /// went wrong, `stopForQuit` may already have ended the job saying where the files are.
+    private func finishStoppedByQuit(_ job: DownloadJob) {
+        if !job.status.isFinished { job.markCancelled() }
     }
+
+    /// A finished download, compressed or not: which file moves into place, which copy goes,
+    /// and what the job says about it.
+    private struct FinishedFile {
+        /// Moves into place.
+        var keep: URL
+        /// The other copy. It's deleted only once `keep` is in place, because until then it's the
+        /// fallback (the compressed file moving into place can fail, e.g. on a locked destination).
+        var discard: URL?
+        /// What messages call `discard` ("the uncompressed download").
+        var discardName = ""
+        /// Both sizes when `keep` is the encode. Shown only once the download is really gone.
+        var result: CompressionResult?
+        /// Why the download was kept uncompressed ("Not compressed: cancelled").
+        var note: String?
+        /// Why compression failed. The job then fails, with the download saved.
+        var failure: String?
+    }
+
+    static let cancelledNote = "Not compressed: cancelled"
 
     /// Re-encodes the finished download (`source`, the CLI's staging file) to a second
     /// job-owned file next to it, `<name>.compressing-<id>.mp4`. Neither name is the
-    /// destination, so whatever happens here, nothing at the destination is touched.
+    /// destination, so whatever happens here, nothing at the destination is touched; `settle`
+    /// moves the chosen file into place afterwards.
     ///
     /// A cancel (before or during the encode) keeps the download: it already finished, and a
     /// long VOD shouldn't be lost to cancelling the optional step. ffmpeg exits 255 on SIGTERM,
     /// so as with the CLI, only an exit code of 0 means the encode completed.
+    ///
+    /// - Returns: nil if quitting stopped the encode and dealt with the files itself.
     private func compress(_ job: DownloadJob, source: URL, destination: URL, quality: CompressionQuality,
-                          context: JobContext) async -> CompressionOutcome {
+                          context: JobContext) async -> FinishedFile? {
+        var original = FinishedFile(keep: source)
         guard !job.cancelRequested else {
-            job.endCompressing(result: nil, note: "Not compressed: cancelled")
             job.note("Cancelled before compressing; kept the uncompressed download.")
-            return .keptOriginal
+            original.note = Self.cancelledNote
+            return original
         }
-        guard let ffmpegURL = context.ffmpegURL else { return .failed("ffmpeg wasn't found") }
+        guard let ffmpegURL = context.ffmpegURL else {
+            original.failure = "ffmpeg wasn't found"
+            return original
+        }
         let encode = FileNamer.stagingURL(for: destination, jobID: job.id, tag: "compressing")
         activeCleanup?.compressing = (source, encode, destination, context.collision)
         defer { activeCleanup?.compressing = nil }
@@ -333,43 +443,94 @@ final class JobQueue {
         } catch {
             runError = error
         }
-        guard !isTerminating else {
-            job.endCompressing(result: nil)
-            return .keptOriginal
-        }
+        job.endCompressing()
+        guard !stoppedByQuit.contains(job.id) else { return nil }
 
+        // Unless the encode is what's kept, it's the copy that goes (a partial one, after a cancel).
+        original.discard = encode
+        original.discardName = "the partial compressed file"
         let sourceSize = files.size(source) ?? 0
         if exitCode == 0, let encodedSize = files.size(encode), encodedSize > 0 {
+            let sizes = CompressionResult(originalBytes: Int64(sourceSize), compressedBytes: Int64(encodedSize))
             guard encodedSize < sourceSize else {
-                try? files.remove(encode)
-                let sizes = CompressionResult(originalBytes: Int64(sourceSize), compressedBytes: Int64(encodedSize))
-                job.endCompressing(result: nil, note: "Not compressed: the compressed file wasn't smaller")
                 job.note("The compressed file wasn't smaller than the download (\(sizes.summary)); kept the original.")
-                return .keptOriginal
+                original.note = "Not compressed: the compressed file wasn't smaller"
+                original.discardName = "the unused compressed file"
+                return original
             }
-            let result = CompressionResult(originalBytes: Int64(sourceSize), compressedBytes: Int64(encodedSize))
-            do {
-                try files.remove(source)
-            } catch {
-                job.note("Couldn't delete the uncompressed download at \(source.path(percentEncoded: false)): "
-                    + error.localizedDescription)
-            }
-            job.endCompressing(result: result)
-            job.note(result.summary + ".")
-            return .compressed(encode)
+            return FinishedFile(keep: encode, discard: source, discardName: "the uncompressed download", result: sizes)
         }
-
-        if files.exists(encode) { try? files.remove(encode) }
         if exitCode != 0, job.cancelRequested || Task.isCancelled {
-            job.endCompressing(result: nil, note: "Not compressed: cancelled")
             job.note("Compression cancelled; kept the uncompressed download.")
-            return .keptOriginal
+            original.note = Self.cancelledNote
+            return original
         }
-        job.endCompressing(result: nil)
-        if let runError { return .failed(runError.localizedDescription) }
-        if exitCode == 0 { return .failed("ffmpeg reported success but didn't write the compressed file") }
-        if let lastError = job.lastFFmpegError { return .failed(lastError) }
-        return .failed("ffmpeg exited with code \(exitCode.map { String($0) } ?? "unknown")")
+        original.failure = if let runError {
+            runError.localizedDescription
+        } else if exitCode == 0 {
+            "ffmpeg reported success but didn't write the compressed file"
+        } else if let lastError = job.lastFFmpegError {
+            lastError
+        } else {
+            "ffmpeg exited with code \(exitCode.map { String($0) } ?? "unknown")"
+        }
+        return original
+    }
+
+    /// Moves the kept file into place, then deletes the other copy, in that order: if the move
+    /// fails, the other copy is still there. A file operation that fails never costs the
+    /// download, and never passes for success: the job fails (exit code 0, the download itself
+    /// worked) naming the exact path of every file left behind, and points at the usable one.
+    /// Savings are shown only once the uncompressed download is really gone.
+    private func settle(_ job: DownloadJob, _ file: FinishedFile, destination: URL, policy: CollisionPolicy) {
+        let placed: URL
+        do {
+            placed = try place(file.keep, at: destination, policy: policy)
+        } catch {
+            job.outputURL = file.keep
+            let reason = error.localizedDescription
+            if file.result != nil, let download = file.discard {
+                job.markFailed("Downloaded and compressed, but couldn't move the compressed file into place (\(reason)). "
+                    + "It's at \(display(file.keep)), and the uncompressed download is still at \(display(download)).",
+                    exitCode: 0)
+                return
+            }
+            var message = if let failure = file.failure {
+                "Downloaded, but compression failed (\(failure)), and the download couldn't be moved into place (\(reason))."
+            } else {
+                "Downloaded, but couldn't move it into place (\(reason))."
+            }
+            message += " It's at \(display(file.keep))."
+            if let leftover = removeDiscard(file) { message += " Couldn't remove \(leftover)." }
+            job.markFailed(message, exitCode: 0)
+            return
+        }
+        job.outputURL = placed
+
+        let leftover = removeDiscard(file)
+        if let failure = file.failure {
+            job.markFailed("Downloaded, but compression failed (\(failure)). Saved the uncompressed file to "
+                + display(placed) + (leftover.map { ", but couldn't remove \($0)." } ?? "."), exitCode: 0)
+        } else if let leftover {
+            let saved = file.result == nil ? "Saved to" : "Saved the compressed file to"
+            let advice = file.result == nil ? "" : " Delete it to free up the space."
+            job.markFailed("\(saved) \(display(placed)), but couldn't remove \(leftover).\(advice)", exitCode: 0)
+        } else {
+            if let result = file.result { job.note(result.summary + ".") }
+            job.recordCompression(result: file.result, note: file.note)
+            job.finish(exitCode: 0)
+        }
+    }
+
+    /// Deletes `file.discard`. On failure, returns "<what it is> at <path> (<reason>)".
+    private func removeDiscard(_ file: FinishedFile) -> String? {
+        guard let discard = file.discard, files.exists(discard) else { return nil }
+        do {
+            try files.remove(discard)
+            return nil
+        } catch {
+            return "\(file.discardName) at \(display(discard)) (\(error.localizedDescription))"
+        }
     }
 
     private struct ActiveCleanup {
@@ -380,6 +541,20 @@ final class JobQueue {
         /// download moves into place under the user's policy and the encode goes.
         var compressing: (source: URL, encode: URL, destination: URL, policy: CollisionPolicy)?
     }
+
+    /// Quitting's file work for the job it stopped. Each step stays until it succeeds, so a
+    /// retry repeats only what failed.
+    private struct QuitCleanup {
+        var job: DownloadJob
+        /// While compressing: the finished download, to move into place (once).
+        var placement: (source: URL, destination: URL, policy: CollisionPolicy)?
+        /// The download itself had finished (the compress step), so it's kept, not deleted.
+        var keepsDownload: Bool
+        /// Partial files to delete, with what messages call them.
+        var removals: [(url: URL, name: String)]
+    }
+
+    private func display(_ url: URL) -> String { url.path(percentEncoded: false) }
 
     /// Keep Both picks a free name now (" (1)"); Replace swaps the existing file out only now.
     private func place(_ file: URL, at destination: URL, policy: CollisionPolicy) throws -> URL {

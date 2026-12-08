@@ -512,6 +512,28 @@ struct JobQueueTests {
         await queue.waitUntilIdle()
     }
 
+    /// A partial download that can't be deleted while quitting is reported with its path.
+    @Test func terminationReportsAPartialItCannotDelete() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 3% [2/4]")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.progress == 0.03 })
+        let staging = staging(of: runner)
+        fs.block(staging)
+
+        #expect(queue.cancelAllForTermination() == ["Couldn't remove the partial download at \(staging) "
+            + "(the file is locked)."])
+        // Already stopped: a second quit (or `applicationWillTerminate`) neither asks nor retries.
+        #expect(queue.stopForQuit { _ in
+            Issue.record("nothing to ask about")
+            return .stayOpen
+        })
+        #expect(fs.files == [staging])
+        await queue.waitUntilIdle()
+        #expect(job.status == .cancelled)
+    }
+
     @Test func failedJobsKeepTheirPartialAsIncomplete() async throws {
         let fs = FakeFileSystem(files: ["/tmp/out/vod.mp4"])
         let runner = FakeCommandRunner(.events([.exited(1)]))
