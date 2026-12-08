@@ -57,6 +57,23 @@ struct CompressionTests {
         #expect(text(1_000, 383) == "61%", "61.7% rounds down")
     }
 
+    /// Exact savings used to read one point low (floating point put 1 − 0.9 at 0.0999…).
+    @Test func exactPercentagesAreExact() {
+        func text(_ original: Int64, _ compressed: Int64) -> String {
+            CompressionResult(originalBytes: original, compressedBytes: compressed).savedPercentText
+        }
+        #expect(text(1_000, 900) == "10%")
+        #expect(text(1_000, 930) == "7%")
+        #expect(text(1_000, 999) == "<1%")
+        #expect(text(1_000, 1_000) == "0%")
+        #expect(text(1_000, 1_270) == "0%", "a bigger file saved nothing")
+        #expect(text(6_200_000_000, 3_100_000_000) == "50%")
+        #expect(text(.max, .max / 2) == "50%", "no overflow at the largest sizes")
+        #expect(text(.max, 1) == "99%")
+        #expect(text(.max, .max - 1) == "<1%")
+        #expect(CompressionResult(originalBytes: 1_000, compressedBytes: 900).shortSummary == "10% smaller")
+    }
+
     @Test func resultIsStoredAsTwoByteCounts() throws {
         let result = CompressionResult(originalBytes: 6_200_000_000, compressedBytes: 2_400_000_000)
         let json = try #require(String(data: try JSONEncoder().encode(result), encoding: .utf8))
@@ -72,6 +89,32 @@ struct CompressionTests {
             == 7470.03)
         #expect(FFmpegProgressParser.duration(in: "  Duration: N/A, start: 0.000000, bitrate: N/A") == nil)
         #expect(FFmpegProgressParser.duration(in: "  Stream #0:0[0x1](und): Video: h264") == nil)
+        #expect(FFmpegProgressParser.duration(in: "Duration: 00:00:15.07, start: 0.000000") == 15.07,
+                "the log trims lines before parsing")
+    }
+
+    /// The input dump repeats the file name and the VOD's own title and description. Text there
+    /// that looks like a duration must not set the length: a one-minute "duration" on a
+    /// two-hour VOD reached 100% after a minute.
+    @Test func onlyFFmpegsOwnDurationLineCounts() {
+        let lookalikes = [
+            "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/Users/me/Movies/Duration: 00:01:00.partial-1a2b3c4d.mp4':",
+            "  Metadata:",
+            "    title           : Duration: 00:01:00 any% speedrun",
+            "    comment         : Duration: 00:01:00",
+            "                    : Duration: 00:01:00, start: 0.000000",
+        ]
+        for trim in [false, true] {
+            var parser = FFmpegProgressParser()
+            for line in lookalikes + ["  Duration: 02:00:00.00, start: 0.000000, bitrate: 6000 kb/s"] {
+                parser.consumeStderr(trim ? line.trimmingCharacters(in: .whitespaces) : line)
+            }
+            #expect(parser.durationSeconds == 7_200)
+            _ = parser.consumeStdout("out_time_us=60000000")
+            let update = parser.consumeStdout("progress=continue")
+            #expect((update?.fraction ?? 1) < 0.01, "a minute into two hours")
+            #expect(update?.message == "Compressing 0%")
+        }
     }
 
     /// The real capture: the input dump (stderr) comes first, then `-progress` blocks.

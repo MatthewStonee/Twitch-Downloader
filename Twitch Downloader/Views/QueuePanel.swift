@@ -209,7 +209,7 @@ private struct ActivitySummary: View {
             case .queued:
                 Text("Waiting")
             case .running:
-                Text(job.progressPhase ?? job.statusText)
+                Text(job.activityText)
                     .font(.caption)
                 if let progress = job.progress {
                     ProgressView(value: progress)

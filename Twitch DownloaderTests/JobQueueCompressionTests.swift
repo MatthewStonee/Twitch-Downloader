@@ -113,6 +113,52 @@ struct JobQueueCompressionTests {
         await queue.waitUntilIdle()
     }
 
+    /// ffmpeg keeps printing while it stops (a last progress block and `progress=end`). The job
+    /// still reads "Stopping compression…", in the row and the activity strip, until it exits.
+    @Test func stoppingCompressionStaysVisibleUntilFFmpegExits() async throws {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.events([.exited(0)]), .runUntilExit([
+            .stderr("  Duration: 00:01:40.00, start: 0.000000, bitrate: 6000 kb/s"),
+            .stdout("out_time_us=25000000"), .stdout("speed=5.0x"), .stdout("progress=continue"),
+        ]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.progress == 0.25 })
+        #expect(job.activityText == "Compressing")
+
+        queue.cancel(job)
+        runner.emit([.stdout("out_time_us=26000000"), .stdout("speed=5.0x"), .stdout("progress=end")])
+        #expect(await eventually { job.log.contains { $0.text.hasPrefix("Compressing 26%") } },
+                "the late output is still logged")
+        #expect(job.statusText == "Stopping compression…", "the queue row")
+        #expect(job.activityText == "Stopping compression…", "the activity strip")
+        #expect(job.progress == nil)
+        #expect(job.status == .running)
+
+        runner.exit(255)
+        await queue.waitUntilIdle()
+        #expect(job.status == .done)
+        #expect(job.compressionNote == "Not compressed: cancelled")
+        #expect(fs.files == ["/tmp/out/vod.mp4"], "the original is saved; the partial encode is gone")
+        #expect(fs.size(URL(fileURLWithPath: "/tmp/out/vod.mp4")) == 1_000)
+    }
+
+    /// The CLI's own status lines after a cancel don't hide "Cancelling…" either.
+    @Test func cancellingStaysVisibleThroughLateStatusLines() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.runUntilExit([.stdout("[STATUS] - Downloading 3% [2/4]")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(nil), title: "VOD")
+        #expect(await eventually { job.progress == 0.03 })
+        queue.cancel(job)
+        runner.emit([.stdout("[STATUS] - Downloading 4% [2/4]"), .stdout("[STATUS] - Finalizing Video [4/4]")])
+        #expect(await eventually { job.log.contains { $0.text.contains("Finalizing Video") } })
+        #expect(job.activityText == "Cancelling…")
+        runner.exit(143)
+        await queue.waitUntilIdle()
+        #expect(job.status == .cancelled)
+    }
+
     // MARK: Keeping the download
 
     /// The user's choice: a cancel during the optional step keeps the finished download.

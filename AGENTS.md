@@ -72,7 +72,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   Only exit 0 means the encode completed; `progress=end` doesn't.
 - `-progress pipe:1` prints `key=value` blocks ending in `progress=continue|end`. `out_time_us` can be
   `N/A`, and `out_time_ms` is really microseconds too. The input's length comes from the
-  `Duration:` line of the `-loglevel info` dump on stderr. The last `out_time` can pass `Duration`
+  `Duration:` line of the `-loglevel info` dump on stderr; only a line that *starts* with
+  `Duration: HH:MM:SS` counts, because the dump also shows the file name and the VOD's title and
+  description, which can contain the same text. The last `out_time` can pass `Duration`
   slightly, so the parser clamps.
 - `-tag:v hvc1` is required: QuickTime and Quick Look don't play ffmpeg's default `hev1`. Chapters are
   copied by default; the CLI's chapter text track is rebuilt by the mp4 muxer.
@@ -127,7 +129,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   - Smaller: the encode is placed, then the download deleted. Only once it's gone does
     `DownloadJob.compressionResult` get both sizes; `HistoryEntry.compression` keeps them, because
     the original can't be measured later. Rows show "Compressed to X from Y (N% smaller)"
-    (`CompressionSummaryLabel`), and the activity strip shows "Finished · N% smaller".
+    (`CompressionSummaryLabel`), and the activity strip shows "Finished · N% smaller". The percentage
+    is whole and rounded down, worked out in integers from the byte counts
+    (`CompressionResult.savedPercent`; floating point read an exact 10% as 9%), with "<1%" for a
+    tiny saving.
   - Not smaller: the download is kept and the encode deleted (`compressionNote`). See the presets
     below for when this happens.
   - Cancel before or during the encode, or quit during it: the finished download is kept and the job
@@ -209,6 +214,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   Cancelling the consuming `Task` still terminates the tree, as a fallback.
 - `DownloadJob` collapses `\r` redraws: consecutive progress lines with the same label replace the
   previous log line, so the log panel shows one line per phase.
+- After a cancel (`markStopping`), output still reaches the log but no longer changes what's shown:
+  the row and the activity strip (`activityText`) keep "Cancelling…" / "Stopping compression…"
+  until the process exits. ffmpeg prints a last progress block and `progress=end` after SIGTERM.
 - A killed CLI never cleans up after itself, so the queue does:
   - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<pid>/<job id>` (`JobTempFolders`);
     that folder is deleted when the job ends (any outcome). Other verbs keep the CLI's shared

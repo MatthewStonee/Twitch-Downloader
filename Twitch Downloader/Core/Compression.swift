@@ -59,11 +59,20 @@ nonisolated struct CompressionResult: Codable, Equatable, Sendable {
         return 1 - Double(compressedBytes) / Double(originalBytes)
     }
 
-    /// "61%". Rounded down, so a file is never called 100% smaller; a real but tiny saving
-    /// reads "<1%" rather than "0%".
+    /// 61 for a file 61.7% smaller: whole percent, rounded down, so a file is never called 100%
+    /// smaller. Worked out on the byte counts themselves, not `savedFraction`: in floating point,
+    /// 1 − 900/1000 is 0.0999…, which rounded an exact 10% down to 9%. The 128-bit product
+    /// can't overflow, whatever the sizes.
+    var savedPercent: Int {
+        guard originalBytes > 0, compressedBytes < originalBytes else { return 0 }
+        let saved = originalBytes - max(compressedBytes, 0)
+        return Int(originalBytes.dividingFullWidth(saved.multipliedFullWidth(by: 100)).quotient)
+    }
+
+    /// "61%". A real but tiny saving reads "<1%" rather than "0%".
     var savedPercentText: String {
-        let percent = Int((savedFraction * 100).rounded(.down))
-        if percent <= 0 { return savedFraction > 0 ? "<1%" : "0%" }
+        let percent = savedPercent
+        if percent == 0 { return originalBytes > 0 && compressedBytes < originalBytes ? "<1%" : "0%" }
         return "\(percent)%"
     }
 
@@ -187,9 +196,12 @@ nonisolated struct FFmpegProgressParser: Sendable {
         return FFmpegProgressUpdate(fraction: fraction, speed: speed, isEnd: isEnd, message: message)
     }
 
-    /// The seconds in `Duration: HH:MM:SS.ss`, or nil (also for `Duration: N/A`).
+    /// The seconds in ffmpeg's input duration line, `  Duration: HH:MM:SS.ss, start: …`, or nil
+    /// (also for `Duration: N/A`). Only a line that *starts* with it counts: the input dump also
+    /// shows the file name and the VOD's title and description, which can contain the same words
+    /// (`title : Duration: 00:01:00`) and would otherwise set the length.
     static func duration(in line: String) -> Double? {
-        guard let match = line.firstMatch(of: #/Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2}(?:\.\d+)?)/#),
+        guard let match = line.prefixMatch(of: #/\s*Duration: (?<h>\d+):(?<m>\d{2}):(?<s>\d{2}(?:\.\d+)?)(?:,|$)/#),
               let h = Double(match.output.h), let m = Double(match.output.m), let s = Double(match.output.s)
         else { return nil }
         return h * 3600 + m * 60 + s
