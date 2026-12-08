@@ -34,8 +34,8 @@ Run build + test after every change and fix failures before moving on.
 ## Architecture
 | Layer | Type | Notes |
 |---|---|---|
-| Args | `CLIArgumentBuilder` | Pure functions: job options → `[String]`. No side effects. |
-| Parsing | `LineSplitter`, `ProgressParser`, `InfoParser` | Pure. Bytes → lines (split on `\r` **and** `\n`); line → progress/status/error. |
+| Args | `CLIArgumentBuilder`, `FFmpegArgumentBuilder` | Pure functions: job options → `[String]`. No side effects. |
+| Parsing | `LineSplitter`, `ProgressParser`, `InfoParser`, `FFmpegProgressParser` | Pure. Bytes → lines (split on `\r` **and** `\n`); line → progress/status/error. |
 | Input | `TwitchID`, `TimeCode`, `Validation`, `HexColor`, `OutputPathResolver` | Pure validation/normalisation. |
 | Binaries | `BinaryLocator` | Settings path → project `bin/` (DEBUG, via `#filePath`) → common dirs. Only executable regular files count (`FileManager.isExecutableFile` is also true for folders). Filesystem probe injected for tests. |
 | Process | `CommandRunner` protocol, `ProcessCommandRunner`, `FakeCommandRunner` (tests) | Streams output line by line as `AsyncThrowingStream`; cancelling the consuming task terminates the CLI and its child ffmpeg. |
@@ -64,6 +64,20 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   end-only trim counts from 0 (the CLI ignores `--ending 0s`).
 - `-q` matching: exact name → keywords (`best`/`source`, `worst`, `audio`) → resolution regex →
   silent fallback to best.
+
+## ffmpeg facts (compress step; Homebrew ffmpeg 9.1, verified 2026-12-07)
+- With `-nostdin`, ffmpeg refuses **any** existing output (even `/dev/null`) unless given `-y`. The
+  output is a job-owned name, so the app passes `-y`.
+- SIGTERM: ffmpeg still finalizes a playable partial file, prints `progress=end`, and exits **255**.
+  Only exit 0 means the encode completed; `progress=end` doesn't.
+- `-progress pipe:1` prints `key=value` blocks ending in `progress=continue|end`. `out_time_us` can be
+  `N/A`, and `out_time_ms` is really microseconds too. The input's length comes from the
+  `Duration:` line of the `-loglevel info` dump on stderr. The last `out_time` can pass `Duration`
+  slightly, so the parser clamps.
+- `-tag:v hvc1` is required: QuickTime and Quick Look don't play ffmpeg's default `hev1`. Chapters are
+  copied by default; the CLI's chapter text track is rebuilt by the mp4 muxer.
+- The input dump repeats the VOD's title and description, so error detection skips `key : value`
+  metadata lines.
 
 ## Decisions
 - Tabs (Windows-app order): VOD, Clip, Chat, Render. Settings window (⌘,): CLI path, ffmpeg path,
@@ -102,6 +116,29 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   Both, "Add to Queue" numbers the pair together against what's on disk (`Episode (1).mp4` +
   `Episode (1) - Chat.json`), because the chat finishes first and would otherwise take the plain
   name next to an older `Episode.mp4`.
+- **Compress** (VOD tab switch on its own row, plus a High / Balanced / Small picker; remembered via
+  `SettingsKey.vodCompress`/`vodCompressionQuality`; hidden for Audio only). The CLI can't re-encode,
+  so it is a phase of the VOD job, not a separate job (a separate job couldn't know the Keep Both
+  name). After the CLI exits 0 with a non-empty staging file, `JobQueue.compress` runs ffmpeg
+  (`FFmpegArgumentBuilder.compress`) from `X.partial-<id>.mp4` to `X.compressing-<id>.mp4`
+  (`FileNamer.stagingURL(…, tag: "compressing")`). The kept file then moves into place with the
+  usual policy. Outcomes:
+  - Smaller: the download is deleted. `DownloadJob.compressionResult` gets both sizes, and
+    `HistoryEntry.compression` keeps them, because the original is gone and can't be measured
+    later. Rows show "Compressed to X from Y (N% smaller)" (`CompressionSummaryLabel`), and the
+    activity strip shows "Finished · N% smaller".
+  - Not smaller: the encode is deleted and the download kept (`compressionNote`). This happens above
+    about q65, where HEVC can be bigger than Twitch's H.264.
+  - Cancel before or during the encode, or quit during it: the finished download is kept and the job
+    is **Done** ("Not compressed: cancelled"). That is the user's choice, so a long download isn't
+    lost to the optional step. On quit, `cancelAllForTermination` places it synchronously.
+  - ffmpeg fails: the download is kept, and the job fails with "Downloaded, but compression failed
+    (…)" and exit code 0.
+
+  Presets are `-q:v` 60/55/50 for `hevc_videotoolbox`, calibrated 2026-12-07 with VMAF against 1080p
+  samples of VOD 436785577: about 94/92/88. Savings were 30–67% / 43–73% / 61–81% (busy trailers
+  save the least), at about 6× realtime for 1080p30 on an M1 Pro. Copy Command stays the CLI
+  command; the ffmpeg command is in the log.
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
   `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
 - Out of scope: Twitch login/OAuth, auto-updates, bundling binaries.
@@ -113,6 +150,9 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   byte-for-byte (they contain `\r`). Re-capture with `Scripts/capture-fixtures.sh` after upgrading the CLI,
   then update `Fixture.exitCodes`. `Scripts/sanitize_fixtures.py` scrubs the user's IP (`USER-IP`),
   clip access-token signatures and local paths — never commit unscrubbed output.
+- `ffmpeg-compress*` fixtures are ffmpeg's real output for the app's compress arguments on the
+  script's 15 s VOD sample (and a missing input, exit 254). `Fixture.events(_:stderrFirst:)` replays
+  them in the order ffmpeg prints them.
 - Fixture sources: clip `BashfulHelpfulSalamanderPrimeMe` (XBOX "Breathtaking", 23 s, qualities
   1080p/720p/480p/360p with frameRate 0) and VOD `436785577` (XBOX E3 2019 Briefing, 2:04:30).
   `NurturingCalmHamburgerVoHiYo` (the README example) is deleted and makes the CLI crash (exit 134).
@@ -124,11 +164,18 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   (both in `IntegrationTests.swift`; `TD_INTEGRATION=1`; `TD_CLI_PATH` optionally overrides the CLI
   location). The second suite checks the file-safety and cleanup guarantees end to end against the
   real CLI, ffmpeg and disk (about 1.5 minutes): `"` in names, Keep Both, Replace, Replace + cancel,
-  cancel while downloading and while ffmpeg finalizes, quit, and a render whose ffmpeg fails.
+  cancel while downloading and while ffmpeg finalizes, quit, a render whose ffmpeg fails, and
+  Compress (HEVC result checked with AVFoundation; cancel or quit mid-compression keeps the H.264
+  download).
   Run it after touching `JobQueue`, `ProcessCommandRunner` or `FileNamer.stagingURL`:
   ```bash
   TEST_RUNNER_TD_INTEGRATION=1 xcodebuild -project "Twitch Downloader.xcodeproj" -scheme "Twitch Downloader" -destination 'platform=macOS,arch=arm64' test -only-testing:"Twitch DownloaderTests/RealCLIFileSafetyTests"
   ```
+- `JobQueueCompressionTests` covers the compress phase with `FakeCommandRunner` (CLI script, then
+  ffmpeg script) and `FakeFileSystem` sizes. In UI-test mode the stub fakes ffmpeg (it detects
+  `-progress`) and writes half the input's size, so the rows read "50% smaller".
+- UI tests drive the real mouse and keyboard: if another app comes to the front mid-run, clicks
+  miss (or land in that app). Run them while the Mac is otherwise idle.
 - `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.
   `JobQueue.waitUntilIdle()` lets tests await the whole queue; `FakeFileSystem` checks cleanup.
 - UI tests: in UI-test mode `ContentView` never reads `@SceneStorage` (every test starts on VOD).
@@ -157,6 +204,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   - VOD jobs get `--temp-path $TMPDIR/TwitchDownloaderJobs/<pid>/<job id>` (`JobTempFolders`);
     that folder is deleted when the job ends (any outcome). Other verbs keep the CLI's shared
     cache (emotes/badges are reused).
+  - On cancel during the compress step, the finished download is kept instead (see Decisions).
   - On cancel, only the job's staging file is deleted; nothing at the destination is ever touched
     (a file there before the job, or one another app put there meanwhile). Failed jobs keep a
     non-empty partial for inspection as `<name> (incomplete).<ext>` (Keep Both naming, so it
@@ -197,6 +245,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   showed), so one instance never erases another's entries or brings back ones it removed. A file
   that exists but can't be decoded at save time (e.g. rewritten by a newer build) is never
   overwritten: that session's entries stay visible but unsaved, with a notice.
+- Entries keep `compression` (`CompressionResult`, optional) when a compressed VOD was kept.
 - Entries keep the exact `JobOptions` (Codable, synthesized) for **Download Again**, the real
   output path (incl. ` (1)` renames; a failed job's `(incomplete)` file), the command line, and
   for failures the last 50 log lines (shown in the panel's log when the entry is selected).
