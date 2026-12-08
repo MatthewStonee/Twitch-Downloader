@@ -89,6 +89,9 @@ struct HistoryRow: View {
                                 .accessibilityIdentifier("history.fileMissing")
                         }
                     }
+                    if let compression = entry.compression {
+                        CompressionSummaryLabel(result: compression)
+                    }
                 }
             }
 

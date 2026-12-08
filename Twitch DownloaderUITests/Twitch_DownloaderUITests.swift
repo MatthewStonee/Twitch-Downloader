@@ -225,6 +225,58 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(element("vod.chatFormat", in: app).exists, "the switch stays on for the next VOD")
     }
 
+    /// The stub's fake ffmpeg writes half the download's size, so every place reads "50% smaller".
+    @MainActor
+    func testVODCompressShowsHowMuchSmaller() throws {
+        let app = launchApp()
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("vod.compressionQuality", in: app).exists, "quality appears once the switch is on")
+        compress.click()
+        let small = element("vod.compressionQuality", in: app).radioButtons["Small"]
+        XCTAssertTrue(wait(small, NSPredicate(format: "isHittable == true"), timeout: 5))
+        let caption = element("vod.compressionCaption", in: app)
+        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "43–73%"), timeout: 5),
+                      "Balanced by default: \(caption.value ?? "")")
+        small.click()
+        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "61–81%"), timeout: 5))
+
+        // Audio only has no video to compress.
+        let quality = app.popUpButtons["vod.quality"]
+        quality.click()
+        app.menuItems["Audio only"].click()
+        XCTAssertTrue(wait(compress, NSPredicate(format: "exists == false"), timeout: 5))
+        quality.click()
+        app.menuItems["Best"].click()
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("vod.compressionQuality", in: app).exists, "the switch is still on")
+
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+        XCTAssertTrue(app.staticTexts["Finished · 50% smaller"].waitForExistence(timeout: 15), "the activity strip")
+
+        let smaller = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "50% smaller", "50% smaller")
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let rowSummary = row.descendants(matching: .any)["compression.summary"].firstMatch
+        XCTAssertTrue(wait(rowSummary, smaller, timeout: 5), "the queue row: \(rowSummary.label)")
+        XCTAssertTrue(rowSummary.label.contains("from 6.2 GB") || (rowSummary.value as? String ?? "").contains("from 6.2 GB"))
+
+        showPanel("History", in: app)
+        let historyRow = element("history.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(historyRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(historyRow.descendants(matching: .any)["compression.summary"].firstMatch, smaller, timeout: 5),
+                      "the history row keeps it")
+    }
+
     @MainActor
     func testChatDownloadFormatSwitchesExtension() throws {
         let app = launchApp()

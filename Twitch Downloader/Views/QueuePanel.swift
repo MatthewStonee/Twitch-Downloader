@@ -223,7 +223,9 @@ private struct ActivitySummary: View {
                         .accessibilityIdentifier("activity.percent")
                 }
             case .done:
-                Label("Finished", systemImage: "checkmark.circle").foregroundStyle(.green)
+                Label(job.compressionResult.map { "Finished · \($0.shortSummary)" } ?? "Finished",
+                      systemImage: "checkmark.circle")
+                    .foregroundStyle(.green)
             case .failed:
                 Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
             case .cancelled:
@@ -232,6 +234,25 @@ private struct ActivitySummary: View {
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// "Compressed to 2.4 GB from 6.2 GB (61% smaller)" under a VOD whose compressed file was kept,
+/// in the queue and in history.
+struct CompressionSummaryLabel: View {
+    let result: CompressionResult
+
+    var body: some View {
+        Label {
+            Text(result.summary).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: "arrow.down.right.circle.fill").foregroundStyle(.green)
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("compression.summary")
     }
 }
 
@@ -276,6 +297,16 @@ struct JobRow: View {
                     .foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(2)
                     .textSelection(.enabled)
+                if job.status == .done {
+                    if let result = job.compressionResult {
+                        CompressionSummaryLabel(result: result)
+                    } else if let note = job.compressionNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("job.compressionNote")
+                    }
+                }
             }
 
             Spacer(minLength: 8)

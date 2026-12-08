@@ -4,6 +4,9 @@ import Foundation
 /// short download. Never touches the network or the disk: a successful download "writes" its
 /// `--output` into `files`, which the queue uses in UI-test mode (it requires a non-empty file
 /// before a job counts as done).
+///
+/// It also stands in for ffmpeg's compress step (recognised by `-progress`): a fake input dump
+/// and progress, then an output half the input's size, so the rows read "50% smaller".
 nonisolated struct StubCommandRunner: CommandRunner {
     private let running = StubRuns()
     var files: InMemoryJobFiles?
@@ -17,12 +20,19 @@ nonisolated struct StubCommandRunner: CommandRunner {
         running.stopAll()
     }
 
+    /// What a stub download "weighs": a 1080p VOD of about 2½ hours.
+    static let downloadSize = 6_200_000_000
+
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
         let running = running
         let files = files
         let output = request.arguments.firstIndex(of: "--output").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
         return AsyncThrowingStream { continuation in
             let task = Task {
+                if request.arguments.contains("-progress") {
+                    await Self.fakeCompress(request, files: files, continuation: continuation)
+                    return
+                }
                 if request.arguments.first == "info" {
                     let isVOD = request.arguments.dropFirst(2).first?.allSatisfy(\.isNumber) ?? false
                     for line in (isVOD ? Self.vodInfo : Self.clipInfo).split(separator: "\n") {
@@ -50,7 +60,7 @@ nonisolated struct StubCommandRunner: CommandRunner {
                     }
                 }
                 if Task.isCancelled { return }
-                if let output { files?.write(output) }
+                if let output { files?.write(output, size: Self.downloadSize) }
                 continuation.yield(.exited(0))
                 continuation.finish()
             }
@@ -64,6 +74,26 @@ nonisolated struct StubCommandRunner: CommandRunner {
                 running.remove(request.id)
             }
         }
+    }
+
+    /// ffmpeg: the input dump, five progress reports, then the output at half the input's size.
+    private static func fakeCompress(_ request: CommandRequest, files: InMemoryJobFiles?,
+                                     continuation: AsyncThrowingStream<CommandEvent, Error>.Continuation) async {
+        let input = request.arguments.firstIndex(of: "-i").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
+        let output = request.arguments.last.map { URL(fileURLWithPath: $0) }
+        continuation.yield(.stderr("  Duration: 02:04:30.00, start: 0.000000, bitrate: 6000 kb/s"))
+        for step in 1...5 {
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled { return }
+            continuation.yield(.stdout("out_time_us=\(step * 1_494_000_000)"))
+            continuation.yield(.stdout("speed=6.1x"))
+            continuation.yield(.stdout(step == 5 ? "progress=end" : "progress=continue"))
+        }
+        if let input, let output, let files {
+            files.write(output, size: max((files.jobFiles.size(input) ?? 2) / 2, 1))
+        }
+        continuation.yield(.exited(0))
+        continuation.finish()
     }
 
     static let clipInfo = #"""
