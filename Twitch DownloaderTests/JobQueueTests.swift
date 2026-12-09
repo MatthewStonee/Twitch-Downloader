@@ -508,8 +508,10 @@ struct JobQueueTests {
         #expect(runner.terminateAllCalls == 1)
         #expect(fs.removed.contains(staging(of: runner)))
         #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
-        #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
+        let cache = "/tmp/jobs/\(job.id.uuidString)"
+        #expect(fs.removed.contains { $0.hasPrefix(cache) })
         await queue.waitUntilIdle()
+        #expect(fs.removed.filter { $0.hasPrefix(cache) }.count == 1)
     }
 
     /// A partial download that can't be deleted while quitting is reported with its path.

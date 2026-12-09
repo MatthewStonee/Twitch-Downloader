@@ -156,7 +156,7 @@ struct HistoryEntryFromJobTests {
     @Test func completedJobKeepsTheRealOutputPath() throws {
         let job = DownloadJob(title: "Breathtaking", options: clip)
         job.markRunning()
-        job.outputURL = URL(fileURLWithPath: "/tmp/out/clip (1).mp4") // resolved by the Rename policy
+        job.retainedOutputURL = URL(fileURLWithPath: "/tmp/out/clip (1).mp4") // resolved by the Rename policy
         job.recordCommand(CommandRequest(executableURL: URL(fileURLWithPath: "/bin/cli"), arguments: ["clipdownload"]))
         job.handle("[STATUS] - Downloading Clip 100%", isStderr: false)
         job.finish(exitCode: 0)

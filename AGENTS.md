@@ -144,8 +144,8 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     job fails with exit code 0, `outputURL` points at the usable file, and the message names the
     exact path of every file left behind ("Saved the compressed file to X, but couldn't remove the
     uncompressed download at Y (…)"). No savings are shown while the download still takes the
-    space. If the compressed file can't be placed, both it and the download stay at their staging
-    names. Several problems (ffmpeg failed *and* its partial can't be deleted) are all reported.
+    space. If placement fails, both copies stay at their staging names. Several problems (ffmpeg
+    failed *and* its partial can't be deleted) are all reported.
 
   Presets are `-q:v` 60/55/50 for `hevc_videotoolbox` (full tables in `CompressionQuality`'s doc
   comment; VMAF against the download, 3-minute samples, M1 Pro):
@@ -270,14 +270,14 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     segment cache and partial output; while compressing, it places the finished download, then
     deletes the partial encode. Task cancellation isn't used here: it only signals the CLI at
     once if the task is suspended inside the stream's `next()`.
-    If a file step fails, an alert lists each leftover path with **Retry** (default), **Stay Open**
-    (Esc) and **Quit Anyway**. Retry repeats only the steps that failed (`QuitCleanup`): a download
-    already placed as `name (1).mp4` is never placed again. Stay Open and Quit Anyway end the job
-    as failed ("Interrupted by quitting. …", `outputURL` = the download) and record it, so History
-    says where the file is. Stay Open also lets the queue run again. Jobs stopped by quitting are
-    in `stoppedByQuit`, so their task, when it resumes, leaves the files alone, and no job starts
-    while quitting. `applicationWillTerminate` calls `cancelAllForTermination()` again only for
-    quits that skipped all this (UI-test mode); a second call does nothing.
+    If placement fails or the download is missing, the queue keeps any remaining encode.
+    The alert names the surviving paths, including the saved download if only deletion failed.
+    **Retry** (default) resumes pending file work. A Keep Both placement that already succeeded
+    keeps its assigned name. **Stay Open** (Esc) and **Quit Anyway** record one failed History entry
+    with the path of the file available for recovery. Stay Open lets the queue run again.
+    `stoppedByQuit` prevents the returning task from repeating cleanup or recording another entry.
+    `isQuitting` prevents new jobs from starting during quit. `applicationWillTerminate` also calls
+    `cancelAllForTermination()` to cover UI-test mode. A second call does nothing.
   - At launch, `AppEnvironment.live()` runs `JobTempFolders.sweep()`: it deletes `<pid>` folders
     whose process is gone (the queue is in-memory, so they're from a crash or force quit) and
     keeps those of running instances. The unit-test host is the app itself, so the sweep runs
@@ -294,8 +294,8 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 ## Download history
 - Activity starts collapsed. History and ⌘Y open the drawer to History. The expanded drawer has a
   `Queue | History` switch. Queuing switches the mode to Queue and preserves the drawer height state.
-- Recorded: **completed and failed** jobs (via `JobQueue.onJobFinished`). Not recorded: cancelled
-  jobs, jobs cancelled while queued, jobs interrupted by quitting.
+- Recorded: **completed and failed** jobs (via `JobQueue.onJobFinished`), including quit recovery
+  failures with Stay Open or Quit Anyway. Cancelled jobs and successful quit cleanup are skipped.
 - File: `~/Library/Application Support/<bundle id>/history.json`, format
   `{ "version": 1, "entries": [...] }`, ISO-8601 dates, newest first, **capped at 500**, written
   atomically after every change. UI-test mode uses `$TMPDIR/TwitchDownloaderUITests/history.json`,

@@ -27,10 +27,10 @@ final class DownloadJob: Identifiable {
     let id = UUID()
     let title: String
     let options: JobOptions
-    /// Where the file goes: the path from the form while the job runs; once it ends, the real
-    /// file (a Keep Both rename like " (1)" included) or, after a failure, the kept
-    /// "(incomplete)" file. The CLI itself writes to a staging file (see `JobQueue`).
-    var outputURL: URL
+    /// The file the queue saved or left for recovery, including any Keep Both rename.
+    var retainedOutputURL: URL?
+    /// Where the job saved a file, or the requested destination if it hasn't kept one.
+    var outputURL: URL { retainedOutputURL ?? options.outputURL }
     /// The file the CLI says it wrote instead of the one it was given
     /// (`'<old>' will be renamed to '<new>'`).
     @ObservationIgnored private(set) var cliRenamedOutput: URL?
@@ -69,7 +69,6 @@ final class DownloadJob: Identifiable {
     init(title: String, options: JobOptions) {
         self.title = title
         self.options = options
-        self.outputURL = options.outputURL
     }
 
     var logText: String { log.map(\.text).joined(separator: "\n") }

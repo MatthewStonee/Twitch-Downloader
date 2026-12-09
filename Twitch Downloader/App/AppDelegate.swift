@@ -46,8 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .warning
         alert.messageText = "The download's files need attention"
         alert.informativeText = problems.joined(separator: "\n\n")
-            + "\n\nRetry once the file is free, or stay open to sort it out. Quitting anyway leaves the files as "
-            + "they are; History keeps where they are."
+            + "\n\nRetry after addressing the problem, or stay open to recover the files. Quit Anyway "
+            + "leaves the files where they are and records the problem in History."
         alert.addButton(withTitle: "Retry")
         alert.addButton(withTitle: "Stay Open").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "Quit Anyway")

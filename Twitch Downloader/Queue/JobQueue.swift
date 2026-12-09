@@ -23,9 +23,8 @@ nonisolated struct JobSetupError: LocalizedError {
 final class JobQueue {
     private(set) var jobs: [DownloadJob] = []
     private(set) var currentJob: DownloadJob?
-    /// Called once for every job that actually ran, after its final status is set
-    /// (done, failed or cancelled while running). Jobs cancelled while still queued, and
-    /// jobs interrupted by quitting the app, never reach it. Used for download history.
+    /// Called once after a running job finishes. Quit reports a failed job here if the user
+    /// leaves its files for recovery. Queued cancellations never reach it.
     @ObservationIgnored var onJobFinished: ((DownloadJob) -> Void)?
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
@@ -178,33 +177,51 @@ final class JobQueue {
     /// that succeeds is never repeated.
     private func runQuitCleanup() -> [String] {
         guard var work = quitCleanup else { return [] }
-        var problems: [String] = []
+        let download = work.placement?.source ?? work.job.retainedOutputURL
+        if let download, (files.size(download) ?? 0) <= 0 {
+            return quitPlacementProblems("Couldn't find a non-empty download at \(display(download)).", work)
+        }
         if let placement = work.placement {
             do {
-                if files.exists(placement.source) {
-                    work.job.outputURL = try place(placement.source, at: placement.destination,
-                                                   policy: placement.policy)
-                    work.job.note("Quitting: kept the uncompressed download as \(display(work.job.outputURL)).")
-                }
+                let placed = try place(placement.source, at: placement.destination, policy: placement.policy)
+                work.job.retainedOutputURL = placed
+                work.job.note("Quitting: kept the uncompressed download as \(display(placed)).")
                 work.placement = nil
             } catch {
-                problems.append("Couldn't move the download into place (\(error.localizedDescription)). "
-                    + "It's at \(display(placement.source)).")
+                let location = files.exists(placement.source)
+                    ? "It's at \(display(placement.source))."
+                    : "Expected it at \(display(placement.source))."
+                return quitPlacementProblems(
+                    "Couldn't move the download into place (\(error.localizedDescription)). \(location)", work)
             }
         }
-        // Partial files are no one's fallback, so they go whether or not the download is placed.
+
+        var problems: [String] = []
         var stillThere: [(url: URL, name: String)] = []
         for removal in work.removals where files.exists(removal.url) {
             do {
                 try files.remove(removal.url)
             } catch {
                 stillThere.append(removal)
-                problems.append("Couldn't remove \(removal.name) at \(display(removal.url)) "
-                    + "(\(error.localizedDescription)).")
+                let detail = "\(removal.name) at \(display(removal.url)) (\(error.localizedDescription))."
+                if let placed = work.job.retainedOutputURL {
+                    problems.append("Saved the uncompressed file to \(display(placed)), but couldn't remove \(detail)")
+                } else {
+                    problems.append("Couldn't remove \(detail)")
+                }
             }
         }
         work.removals = stillThere
         quitCleanup = problems.isEmpty ? nil : work
+        return problems
+    }
+
+    /// A failed placement leaves both the placement and its dependent removals pending.
+    private func quitPlacementProblems(_ problem: String, _ work: QuitCleanup) -> [String] {
+        var problems = [problem]
+        for removal in work.removals where files.exists(removal.url) {
+            problems.append("Kept \(removal.name) at \(display(removal.url)).")
+        }
         return problems
     }
 
@@ -213,15 +230,12 @@ final class JobQueue {
     private func giveUpQuitCleanup(_ problems: [String]) {
         guard let work = quitCleanup else { return }
         quitCleanup = nil
-        if let placement = work.placement {
-            work.job.outputURL = placement.source
-        } else if !work.keepsDownload, let leftover = work.removals.first {
-            work.job.outputURL = leftover.url
-        }
+        let download = work.placement?.source ?? work.job.retainedOutputURL
+        let remainingDownload = download.flatMap { (files.size($0) ?? 0) > 0 ? $0 : nil }
+        work.job.retainedOutputURL = remainingDownload ?? work.removals.first { files.exists($0.url) }?.url
         work.job.markFailed("Interrupted by quitting. " + problems.joined(separator: " "),
                             exitCode: work.keepsDownload ? 0 : nil)
-        // The job's task may already have ended it as cancelled (which history ignores), or may
-        // never get to (the app quits): record it here. Recording twice replaces the entry.
+        // Quit may exit before the task resumes. Record the recovery path while the app is open.
         onJobFinished?(work.job)
     }
 
@@ -249,7 +263,9 @@ final class JobQueue {
         next.markRunning()
         currentTask = Task {
             await self.execute(next)
-            self.onJobFinished?(next)
+            if self.stoppedByQuit.remove(next.id) == nil {
+                self.onJobFinished?(next)
+            }
             self.currentJob = nil
             self.currentTask = nil
             self.startNextIfIdle()
@@ -294,7 +310,7 @@ final class JobQueue {
         activeCleanup = ActiveCleanup(job: job, staging: staging, temp: jobTemp)
         defer {
             activeCleanup = nil
-            if let jobTemp { try? files.remove(jobTemp) }
+            if !stoppedByQuit.contains(job.id), let jobTemp { try? files.remove(jobTemp) }
         }
 
         let ffmpeg = job.options.needsFFmpeg ? context.ffmpegURL : nil
@@ -487,25 +503,28 @@ final class JobQueue {
         do {
             placed = try place(file.keep, at: destination, policy: policy)
         } catch {
-            job.outputURL = file.keep
             let reason = error.localizedDescription
-            if file.result != nil, let download = file.discard {
-                job.markFailed("Downloaded and compressed, but couldn't move the compressed file into place (\(reason)). "
-                    + "It's at \(display(file.keep)), and the uncompressed download is still at \(display(download)).",
-                    exitCode: 0)
-                return
-            }
-            var message = if let failure = file.failure {
+            var message = if file.result != nil {
+                "Downloaded and compressed, but couldn't move the compressed file into place (\(reason))."
+            } else if let failure = file.failure {
                 "Downloaded, but compression failed (\(failure)), and the download couldn't be moved into place (\(reason))."
             } else {
                 "Downloaded, but couldn't move it into place (\(reason))."
             }
-            message += " It's at \(display(file.keep))."
-            if let leftover = removeDiscard(file) { message += " Couldn't remove \(leftover)." }
+            if files.exists(file.keep) {
+                job.retainedOutputURL = file.keep
+                message += " It's at \(display(file.keep))."
+            } else {
+                message += " Expected it at \(display(file.keep))."
+            }
+            if let leftover = file.discard, files.exists(leftover) {
+                job.retainedOutputURL = job.retainedOutputURL ?? leftover
+                message += " Kept \(file.discardName) at \(display(leftover))."
+            }
             job.markFailed(message, exitCode: 0)
             return
         }
-        job.outputURL = placed
+        job.retainedOutputURL = placed
 
         let leftover = removeDiscard(file)
         if let failure = file.failure {
@@ -585,10 +604,10 @@ final class JobQueue {
         let target = OutputPathResolver.resolve(FileNamer.incompleteURL(for: destination), policy: .rename,
                                                 fileExists: files.exists)
         if (try? files.move(written, target)) != nil {
-            job.outputURL = target
+            job.retainedOutputURL = target
             job.note("Kept the incomplete file as \(target.path(percentEncoded: false)).")
         } else {
-            job.outputURL = written
+            job.retainedOutputURL = written
         }
     }
 }
