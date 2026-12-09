@@ -14,6 +14,19 @@ nonisolated struct ProgressInfo: Equatable, Sendable {
     var fraction: Double { Double(min(max(percent, 0), 100)) / 100 }
 }
 
+/// The whole percent shown for a 0...1 progress fraction, in a job's row and in the activity
+/// strip, so both always read the same. ffmpeg's progress is continuous (0.2936856), so it is
+/// rounded down like the CLI's own numbers: an unfinished phase never reads 100%.
+nonisolated enum ProgressPercent {
+    static func whole(_ fraction: Double) -> Int {
+        guard !fraction.isNaN else { return 0 }
+        let clamped = min(max(fraction, 0), 1)
+        // A fraction made from a whole percent isn't exact in binary: 29 / 100 * 100 is
+        // 28.999…, which rounds down to 28 without the nudge.
+        return Int((clamped * 100 + 1e-9).rounded(.down))
+    }
+}
+
 /// One classified line of CLI output.
 nonisolated enum CLILine: Equatable, Sendable {
     case progress(ProgressInfo)

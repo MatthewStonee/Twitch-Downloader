@@ -185,6 +185,14 @@ struct CompressionTests {
                                                      message: "Compressing 100% (16.8×)"))
     }
 
+    /// 29 s of 100 s is 0.29, and 0.29 * 100 is 28.999… in binary: the row still reads 29%.
+    @Test func anExactPercentageIsNotRoundedDownAPoint() {
+        var parser = FFmpegProgressParser()
+        parser.consumeStderr("  Duration: 00:01:40.00, start: 0.000000, bitrate: 6000 kb/s")
+        _ = parser.consumeStdout("out_time_us=29000000")
+        #expect(parser.consumeStdout("progress=continue")?.message == "Compressing 29%")
+    }
+
     @Test func unknownValuesGiveAnIndeterminateUpdate() {
         var parser = FFmpegProgressParser()
         parser.consumeStderr("  Duration: 00:10:00.00, start: 0.000000, bitrate: 6000 kb/s")

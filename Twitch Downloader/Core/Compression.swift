@@ -263,7 +263,7 @@ nonisolated struct FFmpegProgressParser: Sendable {
         if let speed { details.append(String(format: "%.1f×", speed)) }
         if let remaining, !isEnd { details.append(Self.remainingText(remaining)) }
         var message = FFmpegProgressUpdate.label
-        if let fraction { message += " \(Int((fraction * 100).rounded(.down)))%" }
+        if let fraction { message += " \(ProgressPercent.whole(fraction))%" }
         if !details.isEmpty { message += " (\(details.joined(separator: ", ")))" }
         return FFmpegProgressUpdate(fraction: fraction, speed: speed, isEnd: isEnd, message: message)
     }

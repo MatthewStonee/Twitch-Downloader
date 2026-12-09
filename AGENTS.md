@@ -215,8 +215,10 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   ffmpeg script) and `FakeFileSystem` sizes. `FakeFileSystem.block(_:)` makes every operation on a
   path throw, like a locked file (`unblock` frees it for a retry); the file-failure and quit
   tests (Retry, Stay Open, Quit Anyway) use it. In UI-test mode the stub fakes ffmpeg (it detects
-  `-progress`) and writes half the input's size, so the rows read "50% smaller". It holds at 40% for
-  4 s, so `testVODCompressShowsHowMuchSmaller` sees the Compressing phase. With the launch
+  `-progress`) and writes half the input's size, so the rows read "50% smaller". It holds at 40.37%
+  for 4 s, so `testVODCompressShowsHowMuchSmaller` sees the Compressing phase and that the activity
+  strip reads "40%" like the row (both use `ProgressPercent.whole`: whole, rounded down, and
+  nudged so an exact 0.29 isn't read as 28%). With the launch
   environment `TD_STUB_COMPRESSION=hold` it holds until cancelled, then takes 3 s to stop and
   prints a late `progress=end` block, like ffmpeg after SIGTERM.
   `testCancellingCompressionKeepsTheDownload` checks that "Stopping compression…" holds through

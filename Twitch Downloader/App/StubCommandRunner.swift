@@ -105,6 +105,10 @@ nonisolated struct StubCommandRunner: CommandRunner {
 
     /// A fifth of the fake input's 2:04:30, in microseconds.
     private static let compressStep = 1_494_000_000
+    /// Real progress rarely lands on a whole percent: the hold is at 40.37%, which the row and
+    /// the activity strip must both show as "40%". The last report passes the duration, as
+    /// ffmpeg's can.
+    private static let compressOffset = 27_600_000
 
     /// ffmpeg: the input dump, five progress reports (holding at 40%), then the output at half
     /// the input's size.
@@ -116,7 +120,7 @@ nonisolated struct StubCommandRunner: CommandRunner {
         for step in 1...5 {
             try? await Task.sleep(for: step == 3 ? .seconds(holds ? 3_600 : 4) : .milliseconds(150))
             if Task.isCancelled { return }
-            continuation.yield(.stdout("out_time_us=\(step * compressStep)"))
+            continuation.yield(.stdout("out_time_us=\(step * compressStep + compressOffset)"))
             continuation.yield(.stdout("speed=6.1x"))
             continuation.yield(.stdout(step == 5 ? "progress=end" : "progress=continue"))
         }

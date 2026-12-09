@@ -146,3 +146,33 @@ struct ProgressParserTests {
         #expect(text.contains("System.AggregateException"))
     }
 }
+
+@Suite("ProgressPercent")
+struct ProgressPercentTests {
+
+    /// The CLI's whole percentages survive the trip through a fraction, though 0.29 * 100 is
+    /// 28.999… in binary.
+    @Test func everyWholePercentRoundTrips() {
+        for percent in 0...100 {
+            let info = ProgressInfo(label: "Downloading", percent: percent, message: "Downloading \(percent)%")
+            #expect(ProgressPercent.whole(info.fraction) == percent)
+        }
+    }
+
+    static let continuous: [(fraction: Double, percent: Int)] = [
+        (0.2936856, 29),  // the activity strip used to show "29.36856%"
+        (0.4036948, 40),
+        (0.0049, 0),
+        (0.999999, 99),   // not finished, so not 100%
+        (1, 100),
+        (-0.5, 0),
+        (1.002, 100),     // ffmpeg's last frame can pass the input's duration
+        (.infinity, 100),
+        (.nan, 0),
+    ]
+
+    @Test(arguments: continuous)
+    func roundsContinuousProgressDown(_ sample: (fraction: Double, percent: Int)) {
+        #expect(ProgressPercent.whole(sample.fraction) == sample.percent)
+    }
+}

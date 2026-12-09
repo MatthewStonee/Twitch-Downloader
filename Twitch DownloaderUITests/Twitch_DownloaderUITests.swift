@@ -260,6 +260,11 @@ final class Twitch_DownloaderUITests: XCTestCase {
         download.click()
         // The stub's ffmpeg holds at 40% for a few seconds: the strip shows the phase, then the result.
         XCTAssertTrue(app.staticTexts["Compressing"].waitForExistence(timeout: 10), "the strip shows the phase")
+        // The stub holds at 40.37%: the strip shows the row's whole number, not "40.36948%".
+        let percent = element("activity.percent", in: app)
+        // (No label in the message: by the time it fails, the job has finished and the element is gone.)
+        XCTAssertTrue(wait(percent, NSPredicate(format: "label == %@ OR value == %@", "40%", "40%"), timeout: 5),
+                      "the strip shows the row's whole percentage")
         XCTAssertTrue(app.staticTexts["Finished · 50% smaller"].waitForExistence(timeout: 15), "the activity strip")
 
         let smaller = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "50% smaller", "50% smaller")

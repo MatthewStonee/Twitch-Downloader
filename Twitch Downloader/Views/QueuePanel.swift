@@ -217,7 +217,8 @@ private struct ActivitySummary: View {
                         .tint(.accentColor)
                         .frame(minWidth: 36, idealWidth: 92, maxWidth: 110)
                         .accessibilityHidden(true)
-                    Text(progress, format: .percent)
+                    // The row's number: `progress` itself is continuous while compressing.
+                    Text(ProgressPercent.whole(progress), format: .percent)
                         .monospacedDigit()
                         .fixedSize()
                         .accessibilityIdentifier("activity.percent")
