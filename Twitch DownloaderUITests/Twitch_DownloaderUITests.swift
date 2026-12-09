@@ -17,10 +17,11 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp(appearance: String? = nil) -> XCUIApplication {
+    private func launchApp(appearance: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         // UI-test mode also resets the restored tab, so every test starts on VOD.
         app.launchArguments += ["-UITestMode"]
+        app.launchEnvironment.merge(environment) { $1 }
         if let appearance {
             app.launchEnvironment["TD_TEST_APPEARANCE"] = appearance == "Dark"
                 ? NSAppearance.Name.darkAqua.rawValue : NSAppearance.Name.aqua.rawValue
@@ -223,6 +224,170 @@ final class Twitch_DownloaderUITests: XCTestCase {
                       "both jobs finished")
 
         XCTAssertTrue(element("vod.chatFormat", in: app).exists, "the switch stays on for the next VOD")
+    }
+
+    /// The stub's fake ffmpeg writes half the download's size, so every place reads "50% smaller".
+    @MainActor
+    func testVODCompressShowsHowMuchSmaller() throws {
+        let app = launchApp()
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("vod.compressionQuality", in: app).exists, "quality appears once the switch is on")
+        compress.click()
+        let small = element("vod.compressionQuality", in: app).radioButtons["Small"]
+        XCTAssertTrue(wait(small, NSPredicate(format: "isHittable == true"), timeout: 5))
+        small.click()
+        XCTAssertTrue(wait(small, NSPredicate(format: "value == 1"), timeout: 5), "Small is selected")
+
+        // Audio only has no video to compress.
+        let quality = app.popUpButtons["vod.quality"]
+        quality.click()
+        app.menuItems["Audio only"].click()
+        XCTAssertTrue(wait(compress, NSPredicate(format: "exists == false"), timeout: 5))
+        quality.click()
+        app.menuItems["Best"].click()
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("vod.compressionQuality", in: app).exists, "the switch is still on")
+
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+        // The stub's ffmpeg holds at 40% for a few seconds: the strip shows the phase, then the result.
+        XCTAssertTrue(app.staticTexts["Compressing"].waitForExistence(timeout: 10), "the strip shows the phase")
+        XCTAssertTrue(app.staticTexts["Finished · 50% smaller"].waitForExistence(timeout: 15), "the activity strip")
+
+        let smaller = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "50% smaller", "50% smaller")
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let rowSummary = row.descendants(matching: .any)["compression.summary"].firstMatch
+        XCTAssertTrue(wait(rowSummary, smaller, timeout: 5), "the queue row: \(rowSummary.label)")
+        XCTAssertTrue(rowSummary.label.contains("from 6.2 GB") || (rowSummary.value as? String ?? "").contains("from 6.2 GB"))
+
+        showPanel("History", in: app)
+        let historyRow = element("history.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(historyRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(historyRow.descendants(matching: .any)["compression.summary"].firstMatch, smaller, timeout: 5),
+                      "the history row keeps it")
+    }
+
+    /// The caption fits the stream about to be downloaded: both frame rates before Get Info,
+    /// a warning for the stub's 1080p60 source at Balanced (busy gameplay comes out bigger),
+    /// none at Small, and the 30 fps figures for 720p30.
+    @MainActor
+    func testCompressCaptionWarnsAboutSixtyFPS() throws {
+        let app = launchApp()
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        let caption = element("vod.compressionCaption", in: app)
+        let warning = element("vod.compressionWarning", in: app)
+        func says(_ text: String) -> Bool {
+            wait(caption, NSPredicate(format: "value CONTAINS %@", text), timeout: 5)
+        }
+        func snapshot(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        XCTAssertTrue(says("1080p30") && says("1080p60"), "before Get Info, both: \(caption.value ?? "")")
+        XCTAssertFalse(warning.exists, "nothing to warn about yet")
+        snapshot("1 before Get Info")
+
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), "Best is the 1080p60 source")
+        XCTAssertTrue(says("bigger at Balanced"), "\(caption.value ?? "")")
+        snapshot("2 1080p60 Balanced")
+
+        element("vod.compressionQuality", in: app).radioButtons["Small"].click()
+        XCTAssertTrue(says("Small makes busy gameplay"), "\(caption.value ?? "")")
+        XCTAssertTrue(wait(warning, NSPredicate(format: "exists == false"), timeout: 5), "Small still saves space")
+        snapshot("3 1080p60 Small")
+
+        element("vod.compressionQuality", in: app).radioButtons["Balanced"].click()
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        let quality = app.popUpButtons["vod.quality"]
+        quality.click()
+        app.menuItems["720p30"].click()
+        XCTAssertTrue(says("43–73%"), "\(caption.value ?? "")")
+        let thirty = caption.value as? String ?? ""
+        XCTAssertFalse(thirty.contains("1080p60") || thirty.contains("fps"), "only 30 fps figures: \(thirty)")
+        XCTAssertTrue(wait(warning, NSPredicate(format: "exists == false"), timeout: 5))
+        snapshot("4 720p30 Balanced")
+    }
+
+    /// Cancelling the optional step keeps the download. The stub's ffmpeg holds until cancelled,
+    /// then takes a few seconds to stop and prints one more progress block meanwhile, which must
+    /// not bring "Compressing" back.
+    @MainActor
+    func testCancellingCompressionKeepsTheDownload() throws {
+        let app = launchApp(environment: ["TD_STUB_COMPRESSION": "hold"])
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        XCTAssertTrue(element("vod.compressionQuality", in: app).waitForExistence(timeout: 5))
+
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+        let compressing = app.staticTexts["Compressing"]
+        XCTAssertTrue(compressing.waitForExistence(timeout: 10), "the strip shows the phase")
+
+        app.typeKey(".", modifierFlags: .command) // Downloads ▸ Cancel Current Download
+        let stopping = app.staticTexts["Stopping compression…"]
+        XCTAssertTrue(stopping.waitForExistence(timeout: 3), "the strip says it's stopping")
+        // ffmpeg's last progress block arrives 0.3 s into the stop; the state must hold.
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "late output")], timeout: 1)
+        XCTAssertTrue(stopping.exists, "still stopping after ffmpeg's late output")
+        XCTAssertFalse(compressing.exists, "the late output doesn't bring the phase back")
+
+        XCTAssertTrue(app.staticTexts["Finished"].waitForExistence(timeout: 10), "done: the download is kept")
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let note = row.descendants(matching: .any)["job.compressionNote"].firstMatch
+        XCTAssertTrue(wait(note, NSPredicate(format: "label == %@ OR value == %@", "Not compressed: cancelled",
+                                             "Not compressed: cancelled"), timeout: 5), "\(note.label)")
+        XCTAssertFalse(row.descendants(matching: .any)["compression.summary"].firstMatch.exists, "no savings")
+        let saved = NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "Saved to ", "Saved to ")
+        XCTAssertTrue(row.staticTexts.matching(saved).firstMatch.exists, "the row says where the download is")
+    }
+
+    @MainActor
+    func testFailedCompressionCanRevealTheSavedDownload() throws {
+        let app = launchApp(environment: ["TD_STUB_COMPRESSION": "fail"])
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+
+        XCTAssertTrue(app.staticTexts["Failed"].waitForExistence(timeout: 10))
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.436785577", in: app)
+        let showInFinder = row.buttons["job.showInFinder"]
+        XCTAssertTrue(becomes(showInFinder, enabled: true), "the failed row can reveal the saved H.264 file")
     }
 
     @MainActor

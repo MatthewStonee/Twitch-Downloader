@@ -508,8 +508,32 @@ struct JobQueueTests {
         #expect(runner.terminateAllCalls == 1)
         #expect(fs.removed.contains(staging(of: runner)))
         #expect(!fs.removed.contains("/tmp/out/vod.mp4"))
-        #expect(fs.removed.contains { $0.hasPrefix("/tmp/jobs/\(job.id.uuidString)") })
+        let cache = "/tmp/jobs/\(job.id.uuidString)"
+        #expect(fs.removed.contains { $0.hasPrefix(cache) })
         await queue.waitUntilIdle()
+        #expect(fs.removed.filter { $0.hasPrefix(cache) }.count == 1)
+    }
+
+    /// A partial download that can't be deleted while quitting is reported with its path.
+    @Test func terminationReportsAPartialItCannotDelete() async {
+        let fs = FakeFileSystem()
+        let runner = FakeCommandRunner(.hangAfter([.stdout("[STATUS] - Downloading 3% [2/4]")]))
+        let queue = makeQueue(runner, fs: fs)
+        let job = queue.enqueue(vod(), title: "VOD")
+        #expect(await eventually { job.progress == 0.03 })
+        let staging = staging(of: runner)
+        fs.block(staging)
+
+        #expect(queue.cancelAllForTermination() == ["Couldn't remove the partial download at \(staging) "
+            + "(the file is locked)."])
+        // Already stopped: a second quit (or `applicationWillTerminate`) neither asks nor retries.
+        #expect(queue.stopForQuit { _ in
+            Issue.record("nothing to ask about")
+            return .stayOpen
+        })
+        #expect(fs.files == [staging])
+        await queue.waitUntilIdle()
+        #expect(job.status == .cancelled)
     }
 
     @Test func failedJobsKeepTheirPartialAsIncomplete() async throws {
@@ -525,15 +549,17 @@ struct JobQueueTests {
         #expect(job.log.contains { $0.text == "Kept the incomplete file as /tmp/out/vod (incomplete).mp4." })
     }
 
-    @Test func failedJobsWithAnEmptyFileLeaveNothing() async throws {
-        let fs = FakeFileSystem()
+    @Test func failedJobsWithAnEmptyFileLeaveTheExistingDestinationAlone() async {
+        let destination = "/tmp/out/vod.mp4"
+        let fs = FakeFileSystem(files: [destination])
         let runner = FakeCommandRunner(.events([.exited(1)]))
         let queue = makeQueue(runner, fs: fs, cliWrites: false)
         runner.onRun = { request in fs.add(self.outputArgument(request) ?? "", size: 0) }
         let job = queue.enqueue(vod(), title: "VOD")
         await queue.waitUntilIdle()
-        #expect(fs.files.isEmpty)
-        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/vod.mp4")
+        #expect(fs.files == [destination])
+        #expect(job.outputURL.path(percentEncoded: false) == destination)
+        #expect(queue.revealableOutput(for: job) == nil, "the older file belongs to another download")
     }
 
     /// A9: chat render exits 0 even when FFmpeg failed, so success needs a non-empty file.

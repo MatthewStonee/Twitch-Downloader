@@ -12,6 +12,7 @@ struct JobOptionsCodableTests {
         .video(VideoDownloadOptions(videoID: "436785577", outputURL: movies.appending(path: "vod.mp4"),
                                     quality: .named("1080p30"), trimStart: 60, trimEnd: 3723.5)),
         .video(VideoDownloadOptions(videoID: "1", outputURL: movies.appending(path: "a.m4a"), quality: .audioOnly)),
+        .video(VideoDownloadOptions(videoID: "2", outputURL: movies.appending(path: "small.mp4"), compression: .small)),
         .clip(ClipDownloadOptions(clipSlug: "BashfulHelpfulSalamanderPrimeMe",
                                   outputURL: movies.appending(path: "XBOX - Breathtaking.mp4"), quality: .worst)),
         .clip(ClipDownloadOptions(clipSlug: "Slug", outputURL: movies.appending(path: "c.mp4"))),
@@ -86,6 +87,45 @@ struct JobOptionsCodableTests {
                                                           quality: .best, trimStart: 60, trimEnd: 75)))
         #expect(vod.logTail == ["[ERROR] - Unable to parse Video ID/URL."])
         #expect(vod.finishedAt == ISO8601DateFormatter().date(from: "2026-11-30T15:25:30Z"))
+        // Written before compression existed: both new optional fields read as absent.
+        #expect(entries.allSatisfy { $0.compression == nil })
+    }
+
+    /// Pins how compression is stored: the option as a plain string, the savings as two byte counts.
+    @Test func decodesCompressionFields() throws {
+        let json = #"""
+        {
+          "version": 1,
+          "entries": [
+            {
+              "id": "7A2B3C4D-0000-4000-8000-000000000002",
+              "title": "E3 2019 Xbox Briefing",
+              "options": { "video": { "_0": {
+                "videoID": "436785577",
+                "outputURL": "file:///tmp/vod.mp4",
+                "quality": { "best": {} },
+                "compression": "balanced"
+              } } },
+              "outputPath": "/tmp/vod.mp4",
+              "finishedAt": "2026-12-07T15:25:30Z",
+              "outcome": { "completed": {} },
+              "compression": { "originalBytes": 6200000000, "compressedBytes": 2400000000 }
+            }
+          ]
+        }
+        """#
+        let entry = try #require(try HistoryFile.decode(Data(json.utf8)).first)
+        #expect(entry.options == .video(VideoDownloadOptions(videoID: "436785577", outputURL: URL(fileURLWithPath: "/tmp/vod.mp4"),
+                                                            compression: .balanced)))
+        #expect(entry.compression == CompressionResult(originalBytes: 6_200_000_000, compressedBytes: 2_400_000_000))
+        #expect(try HistoryFile.decode(HistoryFile.encode([entry])) == [entry])
+    }
+
+    /// Off means absent, so a VOD downloaded without Compress is stored exactly as before.
+    @Test func compressionOffIsNotWritten() throws {
+        let options = JobOptions.video(VideoDownloadOptions(videoID: "1", outputURL: URL(fileURLWithPath: "/tmp/v.mp4")))
+        let json = try #require(String(data: try JSONEncoder().encode(options), encoding: .utf8))
+        #expect(!json.contains("compression"))
     }
 
     @Test func rejectsNewerVersions() {
@@ -116,7 +156,7 @@ struct HistoryEntryFromJobTests {
     @Test func completedJobKeepsTheRealOutputPath() throws {
         let job = DownloadJob(title: "Breathtaking", options: clip)
         job.markRunning()
-        job.outputURL = URL(fileURLWithPath: "/tmp/out/clip (1).mp4") // resolved by the Rename policy
+        job.retainedOutputURL = URL(fileURLWithPath: "/tmp/out/clip (1).mp4") // resolved by the Rename policy
         job.recordCommand(CommandRequest(executableURL: URL(fileURLWithPath: "/bin/cli"), arguments: ["clipdownload"]))
         job.handle("[STATUS] - Downloading Clip 100%", isStderr: false)
         job.finish(exitCode: 0)

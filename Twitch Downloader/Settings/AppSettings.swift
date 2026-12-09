@@ -12,6 +12,9 @@ nonisolated enum SettingsKey {
     static let vodIncludesChat = "vodIncludesChat"
     static let vodChatFormat = "vodChatFormat"
     static let vodChatEmbedImages = "vodChatEmbedImages"
+    // The VOD tab's "Compress" switch and its quality (`CompressionQuality` raw value).
+    static let vodCompress = "vodCompress"
+    static let vodCompressionQuality = "vodCompressionQuality"
 }
 
 /// Read-only view of the settings for code that isn't a SwiftUI view (the queue reads

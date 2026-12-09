@@ -24,6 +24,11 @@ cap clipdownload-dead     $CLI clipdownload --id $DEAD --output $M/dead.mp4 --ff
 cap clipdownload-noffmpeg env PATH=/usr/bin:/bin $CLI clipdownload --id $CLIP --output $M/noff.mp4 --ffmpeg-path /nonexistent/ffmpeg --collision Overwrite --banner=false
 cap videodownload         $CLI videodownload --id $VOD --output $M/vod.mp4 --quality 360p30 --beginning 60s --ending 75s --ffmpeg-path $FF --collision Overwrite --banner=false
 cap videodownload-audio   $CLI videodownload --id $VOD --output $M/vod.m4a --beginning 60s --ending 70s --ffmpeg-path $FF --collision Overwrite --banner=false
+# The app's compress step: FFmpegArgumentBuilder.compress (Balanced) on the VOD above, and on a missing input.
+FFIN=(-hide_banner -nostdin -nostats -loglevel info -progress pipe:1 -y -hwaccel videotoolbox)
+FFOUT=(-map 0:v:0 -map '0:a?' -map_metadata 0 -c:v hevc_videotoolbox -q:v 55 -tag:v hvc1 -c:a copy)
+cap ffmpeg-compress         $FF $FFIN -i $M/vod.mp4 $FFOUT $M/vod.compressing.mp4
+cap ffmpeg-compress-missing $FF $FFIN -i $M/missing.mp4 $FFOUT $M/missing.compressing.mp4
 cap chatdownload          $CLI chatdownload --id $VOD --output $M/chat.json --beginning 3059s --ending 3119s --embed-images --collision Overwrite --banner=false
 cap chatdownload-txt      $CLI chatdownload --id $VOD --output $M/chat.txt --beginning 3059s --ending 3119s --collision Overwrite --banner=false
 cap chatdownload-html     $CLI chatdownload --id $CLIP --output $M/chat.html --collision Overwrite --banner=false

@@ -12,6 +12,8 @@ struct VideoDownloadView: View {
     @AppStorage(SettingsKey.vodIncludesChat) private var includeChat = false
     @AppStorage(SettingsKey.vodChatFormat) private var chatFormat = ChatFormat.json
     @AppStorage(SettingsKey.vodChatEmbedImages) private var chatEmbedImages = false
+    @AppStorage(SettingsKey.vodCompress) private var compress = false
+    @AppStorage(SettingsKey.vodCompressionQuality) private var compressionQuality = CompressionQuality.balanced
 
     @State private var form = VideoForm()
     @State private var loader = InfoLoader()
@@ -50,6 +52,11 @@ struct VideoDownloadView: View {
                     EmbedImagesToggle(isOn: $chatEmbedImages, format: chatFormat,
                                       identifier: "vod.chatEmbedImages", showsDetail: false)
                 }
+            }
+            // Its own row: next to Trim and Include chat it would overflow the narrowest window.
+            if form.quality != .audioOnly {
+                CompressControls(isOn: $compress, quality: $compressionQuality,
+                                 stream: form.quality.streamName(in: loader.info?.qualities ?? []))
             }
             Divider()
             OutputFileField(path: $form.outputPath,
@@ -96,8 +103,12 @@ struct VideoDownloadView: View {
         includeChat ? CompanionChat(format: chatFormat, embedImages: chatEmbedImages) : nil
     }
 
+    /// The Compress choice for the next job (the form drops it for Audio only).
+    private var compressionChoice: CompressionQuality? { compress ? compressionQuality : nil }
+
     private var validation: Validated<[JobOptions]> {
-        form.validateJobs(durationSeconds: loader.info?.durationSeconds, chat: companionChat)
+        form.validateJobs(durationSeconds: loader.info?.durationSeconds, chat: companionChat,
+                          compression: compressionChoice)
     }
 
     /// The companion chat's file name, derived from whatever the output field holds now.
@@ -151,6 +162,7 @@ struct VideoDownloadView: View {
         // Name a VOD and its chat together against what's on disk now (see `validateJobs`).
         guard canDownload,
               let jobs = form.validateJobs(durationSeconds: loader.info?.durationSeconds, chat: companionChat,
+                                           compression: compressionChoice,
                                            collision: environment.settings.collisionPolicy,
                                            fileExists: JobFiles.live.exists).value
         else { return }
@@ -168,5 +180,52 @@ struct VideoDownloadView: View {
         form.trimEnd = ""
         autoOutputPath = ""
         loader.reset()
+    }
+}
+
+/// The VOD tab's "Compress" switch: re-encode to HEVC after downloading, at a chosen quality.
+/// Both choices are remembered between launches. The caption fits the stream about to be
+/// downloaded once Get Info has listed it, and warns when the encode probably won't be smaller.
+private struct CompressControls: View {
+    @Binding var isOn: Bool
+    @Binding var quality: CompressionQuality
+    /// The stream's name ("1080p60"), or nil before Get Info.
+    var stream: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 16) {
+                Toggle("Compress", isOn: $isOn)
+                    .toggleStyle(.switch)
+                    .help("After downloading, re-encode the video to HEVC on the Mac's media engine. "
+                        + "Takes extra time; usually saves a lot of space.")
+                    .accessibilityIdentifier("vod.compress")
+                if isOn {
+                    Picker("Compression quality", selection: $quality) {
+                        ForEach(CompressionQuality.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("vod.compressionQuality")
+                }
+            }
+            if isOn {
+                let warns = quality.warns(for: stream)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if warns {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Warning")
+                            .accessibilityIdentifier("vod.compressionWarning")
+                    }
+                    Text(quality.caption(for: stream))
+                        .foregroundStyle(warns ? .primary : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("vod.compressionCaption")
+                }
+                .font(.callout)
+            }
+        }
     }
 }

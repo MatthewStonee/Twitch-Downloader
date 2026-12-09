@@ -36,9 +36,10 @@ nonisolated enum FileNamer {
     /// extension, because the CLI picks the format from it; and no `"`, because the CLI pastes
     /// paths into an FFmpeg argument string where a `"` splits the path.
     /// "XBOX - Match "Final".mp4" → "XBOX - Match 'Final'.partial-1a2b3c4d.mp4".
-    static func stagingURL(for destination: URL, jobID: UUID) -> URL {
+    /// The compress step writes its encode next to it with `tag: "compressing"`.
+    static func stagingURL(for destination: URL, jobID: UUID, tag tagName: String = "partial") -> URL {
         let ext = destination.pathExtension
-        let tag = ".partial-" + jobID.uuidString.prefix(8).lowercased()
+        let tag = ".\(tagName)-" + jobID.uuidString.prefix(8).lowercased()
         let base = destination.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "\"", with: "'")
         // A name the user typed may already be close to the 255-unit limit.
         let room = 255 - tag.utf16.count - ext.utf16.count - 1

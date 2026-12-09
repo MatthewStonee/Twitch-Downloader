@@ -93,6 +93,13 @@ final class FakeCommandRunner: CommandRunner, @unchecked Sendable {
         }
     }
 
+    /// Sends more events on every open run without ending it: output a process still prints
+    /// after a terminate, while it stops (ffmpeg's last `-progress` block, say).
+    func emit(_ events: [CommandEvent]) {
+        let runs = lock.withLock { Array(open.values) }
+        for run in runs { events.forEach { run.continuation.yield($0) } }
+    }
+
     /// Ends every `.runUntilExit` (and `.hangAfter`) run with `code`, as if the process exited.
     func exit(_ code: Int32) {
         let runs = lock.withLock { Array(open.values) }

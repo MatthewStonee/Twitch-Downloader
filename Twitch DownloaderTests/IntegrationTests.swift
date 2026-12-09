@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Twitch_Downloader
@@ -264,6 +265,69 @@ final class RealCLIFileSafetyTests {
         #expect(processes(of: job).isEmpty, "processes must be gone when this returns")
         #expect(files.isEmpty, "\(files)")
         #expect(!FileManager.default.fileExists(atPath: jobCache(job)))
+        await queue.waitUntilIdle()
+    }
+
+    // MARK: Compress
+
+    /// A slice of the fixture VOD at 480p30 with Compress on (big enough that HEVC saves space).
+    func compressedVOD(_ name: String, seconds: Double, quality: CompressionQuality = .balanced) -> JobOptions {
+        .video(VideoDownloadOptions(videoID: "436785577", outputURL: url(name), quality: .named("480p30"),
+                                    trimStart: 0, trimEnd: seconds, compression: quality))
+    }
+
+    /// The codec of the file's video track, as AVFoundation (QuickTime's framework) reads it.
+    func videoCodec(_ name: String) async throws -> FourCharCode? {
+        let track = try await AVURLAsset(url: url(name)).loadTracks(withMediaType: .video).first
+        let format = try await track?.load(.formatDescriptions).first
+        return format.map(CMFormatDescriptionGetMediaSubType)
+    }
+
+    @Test func compressedVODIsHEVCAndSmaller() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(compressedVOD("vod.mp4", seconds: 30), title: "compress")
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done, "log:\n\(job.logText)")
+        let result = try #require(job.compressionResult, "log:\n\(job.logText)")
+        print("compressed 30 s of 480p30: \(result.summary)")
+        #expect(result.compressedBytes == Int64(size("vod.mp4")), "the kept file is the compressed one")
+        #expect(result.savedFraction > 0)
+        #expect(try await videoCodec("vod.mp4") == kCMVideoCodecType_HEVC, "hvc1, which QuickTime plays")
+        #expect(files == ["vod.mp4"], "no staging or encode file left")
+        #expect(processes(of: job).isEmpty)
+    }
+
+    /// The user's choice: cancelling the optional step keeps the finished (H.264) download.
+    @Test func cancelWhileCompressingKeepsTheDownload() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(compressedVOD("vod.mp4", seconds: 300), title: "cancel compressing")
+        #expect(await eventually(timeout: .seconds(120)) { job.isCompressing && (job.progress ?? 0) >= 0.05 },
+                "log:\n\(job.logText)")
+        #expect(!processes(of: job).isEmpty, "ffmpeg is reading the staging file")
+
+        queue.cancel(job)
+        await queue.waitUntilIdle()
+
+        #expect(job.status == .done, "log:\n\(job.logText)")
+        #expect(job.compressionNote == "Not compressed: cancelled")
+        #expect(files == ["vod.mp4"], "\(files)")
+        #expect(try await videoCodec("vod.mp4") == kCMVideoCodecType_H264, "the original download")
+        #expect(processes(of: job).isEmpty)
+    }
+
+    /// Quitting while compressing: ffmpeg is stopped and the download placed before returning.
+    @Test func quitWhileCompressingKeepsTheDownload() async throws {
+        let queue = makeQueue(.rename)
+        let job = queue.enqueue(compressedVOD("vod.mp4", seconds: 300), title: "quit compressing")
+        #expect(await eventually(timeout: .seconds(120)) { job.isCompressing && (job.progress ?? 0) >= 0.05 },
+                "log:\n\(job.logText)")
+
+        queue.cancelAllForTermination()
+
+        #expect(processes(of: job).isEmpty, "ffmpeg must be gone when this returns")
+        #expect(files == ["vod.mp4"], "\(files)")
+        #expect(size("vod.mp4") > 100_000)
         await queue.waitUntilIdle()
     }
 

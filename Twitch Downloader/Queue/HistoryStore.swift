@@ -19,7 +19,8 @@ extension HistoryEntry {
         }
         self.init(id: job.id, title: job.title, options: job.options,
                   outputPath: job.outputURL.path(percentEncoded: false), finishedAt: finishedAt,
-                  outcome: outcome, commandLine: job.commandLine, logTail: logTail)
+                  outcome: outcome, commandLine: job.commandLine, logTail: logTail,
+                  compression: job.compressionResult)
     }
 }
 

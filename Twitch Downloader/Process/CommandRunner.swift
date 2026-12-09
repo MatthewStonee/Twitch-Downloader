@@ -34,11 +34,12 @@ nonisolated enum CommandEvent: Equatable, Sendable {
 }
 
 nonisolated enum CommandRunnerError: LocalizedError, Equatable {
-    case launchFailed(String)
+    /// `program` is the executable's file name ("TwitchDownloaderCLI", "ffmpeg").
+    case launchFailed(String, program: String = "TwitchDownloaderCLI")
 
     var errorDescription: String? {
         switch self {
-        case .launchFailed(let reason): "Couldn't start TwitchDownloaderCLI: \(reason)"
+        case .launchFailed(let reason, let program): "Couldn't start \(program): \(reason)"
         }
     }
 }

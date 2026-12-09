@@ -298,6 +298,25 @@ struct ValidationTests {
         #expect(result.issues == form.validate().issues)
     }
 
+    // MARK: VOD compression
+
+    @Test func compressionGoesOnTheVideoNotTheChat() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/v.mp4")
+        let jobs = try #require(form.validateJobs(chat: CompanionChat(), compression: .small).value)
+        guard jobs.count == 2, case .chatDownload = jobs[0], case .video(let video) = jobs[1] else {
+            Issue.record("expected [chat, video], got \(jobs.map(\.kindName))"); return
+        }
+        #expect(video.compression == .small)
+    }
+
+    @Test func audioOnlyIsNeverCompressed() throws {
+        let form = VideoForm(input: "1", outputPath: "/tmp/v.m4a", quality: .audioOnly)
+        guard case .video(let video) = try #require(form.validate(compression: .balanced).value) else {
+            Issue.record("expected a VOD job"); return
+        }
+        #expect(video.compression == nil)
+    }
+
     // MARK: Chat download
 
     @Test func chatAcceptsVODsAndClips() {
@@ -552,5 +571,34 @@ struct QualityReconcileTests {
         #expect(reconcile(.best, zeroFPS, default: .named("1080p60"), isClip: true) == .named("1080p"))
         #expect(reconcile(.best, zeroFPS, default: .named("160p30"), isClip: true) == .best)
         #expect(reconcile(.best, zeroFPS, default: .audioOnly, isClip: true) == .best)
+    }
+
+    /// Best is the first video quality Get Info lists (the source) and Worst the last, as the
+    /// CLI picks them; audio is listed last but never counts.
+    @Test func streamNameIsWhatTheCLIDownloads() {
+        #expect(QualityChoice.best.streamName(in: vod) == "1080p60")
+        #expect(QualityChoice.worst.streamName(in: vod) == "480p30")
+        #expect(QualityChoice.named("480p30").streamName(in: vod) == "480p30")
+        #expect(QualityChoice.audioOnly.streamName(in: vod) == nil)
+        // A channel without transcodes: Best and Worst are both the source.
+        let sourceOnly = [vod[0], vod[2]]
+        #expect(QualityChoice.worst.streamName(in: sourceOnly) == "1080p60")
+    }
+
+    /// Before Get Info nothing is certain: a default of "1080p60" downloads 1080p30 from a
+    /// 30 fps VOD (the CLI matches the height).
+    @Test func nothingIsKnownBeforeGetInfo() {
+        #expect(QualityChoice.best.streamName(in: []) == nil)
+        #expect(QualityChoice.worst.streamName(in: []) == nil)
+        #expect(QualityChoice.named("1080p60").streamName(in: []) == nil)
+        #expect(QualityChoice.named("720p60").streamName(in: vod) == nil, "not listed")
+    }
+
+    @Test func frameRateComesFromTheName() {
+        #expect(QualityChoice.frameRate(of: "1080p60") == 60)
+        #expect(QualityChoice.frameRate(of: "720p30") == 30)
+        #expect(QualityChoice.frameRate(of: "1080p") == nil, "clip names without a rate")
+        #expect(QualityChoice.frameRate(of: "audio") == nil)
+        #expect(QualityChoice.frameRate(of: "1080p60 (Source)") == nil, "labels aren't names")
     }
 }

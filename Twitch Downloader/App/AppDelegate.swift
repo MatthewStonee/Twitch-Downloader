@@ -13,9 +13,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let environment, environment.queue.isBusy, !environment.isUITesting else { return .terminateNow }
+        guard let environment, !environment.isUITesting else { return .terminateNow }
+        let queue = environment.queue
+        if queue.isBusy, !confirmQuit(queue) { return .terminateCancel }
+        // Stop everything here rather than in `applicationWillTerminate`: if the running job's
+        // files can't be put right (a locked file, say), the app can still say where they are.
+        return queue.stopForQuit(ask: askAboutFiles) ? .terminateNow : .terminateCancel
+    }
 
-        let queued = environment.queue.jobs.filter { $0.status == .queued }.count
+    /// Covers quits that skip `applicationShouldTerminate`'s work (UI-test mode). After
+    /// `stopForQuit` it does nothing.
+    func applicationWillTerminate(_ notification: Notification) {
+        environment?.queue.cancelAllForTermination()
+    }
+
+    private func confirmQuit(_ queue: JobQueue) -> Bool {
+        let queued = queue.jobs.filter { $0.status == .queued }.count
         let alert = NSAlert()
         alert.messageText = "A download is still running"
         alert.informativeText = queued > 0
@@ -23,10 +36,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             : "Quitting cancels it."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Keep Running")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        environment?.queue.cancelAllForTermination()
+    /// Quitting stopped the running job but couldn't finish with its files. `problems` name the
+    /// exact paths left behind.
+    private func askAboutFiles(_ problems: [String]) -> JobQueue.QuitChoice {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "The download's files need attention"
+        alert.informativeText = problems.joined(separator: "\n\n")
+            + "\n\nRetry after addressing the problem, or stay open to recover the files. Quit Anyway "
+            + "leaves the files where they are and records the problem in History."
+        alert.addButton(withTitle: "Retry")
+        alert.addButton(withTitle: "Stay Open").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Quit Anyway")
+        return switch alert.runModal() {
+        case .alertFirstButtonReturn: .retry
+        case .alertSecondButtonReturn: .stayOpen
+        default: .quitAnyway
+        }
     }
 }

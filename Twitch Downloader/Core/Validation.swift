@@ -49,8 +49,10 @@ nonisolated struct VideoForm: Equatable, Sendable {
     var trimStart = ""
     var trimEnd = ""
 
-    /// - Parameter durationSeconds: the VOD length from "Get Info", when known.
-    func validate(durationSeconds: Double? = nil) -> Validated<JobOptions> {
+    /// - Parameters:
+    ///   - durationSeconds: the VOD length from "Get Info", when known.
+    ///   - compression: the VOD tab's Compress choice; dropped for Audio only (there's no video).
+    func validate(durationSeconds: Double? = nil, compression: CompressionQuality? = nil) -> Validated<JobOptions> {
         var issues: [ValidationIssue] = []
         let id = Validation.vodID(input, issues: &issues)
         // The CLI decides video vs audio from the extension (`.m4a` is always audio), so it
@@ -61,7 +63,8 @@ nonisolated struct VideoForm: Equatable, Sendable {
                                    duration: durationSeconds, issues: &issues)
         guard issues.isEmpty, let id, let output else { return .invalid(issues) }
         return .valid(.video(VideoDownloadOptions(videoID: id, outputURL: output, quality: quality,
-                                                  trimStart: trim.start, trimEnd: trim.end)))
+                                                  trimStart: trim.start, trimEnd: trim.end,
+                                                  compression: quality == .audioOnly ? nil : compression)))
     }
 
     /// `m4a` for Audio only, `mp4` for everything else.
@@ -78,9 +81,10 @@ nonisolated struct VideoForm: Equatable, Sendable {
     /// ("Episode (1).mp4" + "Episode (1) - Chat.json"); otherwise a new chat could take the plain
     /// name next to an *older* "Episode.mp4".
     func validateJobs(durationSeconds: Double? = nil, chat: CompanionChat?,
+                      compression: CompressionQuality? = nil,
                       collision: CollisionPolicy = .overwrite,
                       fileExists: (URL) -> Bool = { _ in false }) -> Validated<[JobOptions]> {
-        let validated = validate(durationSeconds: durationSeconds)
+        let validated = validate(durationSeconds: durationSeconds, compression: compression)
         guard case .valid(let options) = validated, case .video(var video) = options else {
             return .invalid(validated.issues)
         }

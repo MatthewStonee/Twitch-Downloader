@@ -209,7 +209,7 @@ private struct ActivitySummary: View {
             case .queued:
                 Text("Waiting")
             case .running:
-                Text(job.progressPhase ?? job.statusText)
+                Text(job.activityText)
                     .font(.caption)
                 if let progress = job.progress {
                     ProgressView(value: progress)
@@ -223,7 +223,9 @@ private struct ActivitySummary: View {
                         .accessibilityIdentifier("activity.percent")
                 }
             case .done:
-                Label("Finished", systemImage: "checkmark.circle").foregroundStyle(.green)
+                Label(job.compressionResult.map { "Finished · \($0.shortSummary)" } ?? "Finished",
+                      systemImage: "checkmark.circle")
+                    .foregroundStyle(.green)
             case .failed:
                 Label("Failed", systemImage: "exclamationmark.circle").foregroundStyle(.red)
             case .cancelled:
@@ -232,6 +234,25 @@ private struct ActivitySummary: View {
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// "Compressed to 2.4 GB from 6.2 GB (61% smaller)" under a VOD whose compressed file was kept,
+/// in the queue and in history.
+struct CompressionSummaryLabel: View {
+    let result: CompressionResult
+
+    var body: some View {
+        Label {
+            Text(result.summary).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: "arrow.down.right.circle.fill").foregroundStyle(.green)
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("compression.summary")
     }
 }
 
@@ -249,6 +270,7 @@ struct KindBadge: View {
 }
 
 struct JobRow: View {
+    @Environment(AppEnvironment.self) private var environment
     let job: DownloadJob
     var cancel: () -> Void
     var remove: () -> Void
@@ -276,6 +298,16 @@ struct JobRow: View {
                     .foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(2)
                     .textSelection(.enabled)
+                if job.status == .done {
+                    if let result = job.compressionResult {
+                        CompressionSummaryLabel(result: result)
+                    } else if let note = job.compressionNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("job.compressionNote")
+                    }
+                }
             }
 
             Spacer(minLength: 8)
@@ -285,8 +317,8 @@ struct JobRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("job.\(job.title)")
         .contextMenu {
-            if job.status == .done {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.outputURL]) }
+            if canShowInFinder {
+                Button("Show in Finder", action: showInFinder)
             }
             if let command = job.commandLine {
                 Button("Copy Command") {
@@ -306,6 +338,16 @@ struct JobRow: View {
     private var isFailed: Bool {
         if case .failed = job.status { return true }
         return false
+    }
+
+    private var canShowInFinder: Bool {
+        environment.queue.revealableOutput(for: job) != nil
+    }
+
+    private func showInFinder() {
+        if let output = environment.queue.revealableOutput(for: job) {
+            NSWorkspace.shared.activateFileViewerSelecting([output])
+        }
     }
 
     private var statusLine: String {
@@ -336,16 +378,14 @@ struct JobRow: View {
                 .buttonStyle(.borderless)
                 .help("Cancel")
                 .accessibilityIdentifier("job.cancel")
-        case .done:
-            Button("Show in Finder", systemImage: "magnifyingglass.circle") {
-                NSWorkspace.shared.activateFileViewerSelecting([job.outputURL])
+        case .done, .failed, .cancelled:
+            if canShowInFinder {
+                Button("Show in Finder", systemImage: "magnifyingglass.circle", action: showInFinder)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Show in Finder")
+                    .accessibilityIdentifier("job.showInFinder")
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help("Show in Finder")
-            .accessibilityIdentifier("job.showInFinder")
-            removeButton
-        case .failed, .cancelled:
             removeButton
         }
     }
