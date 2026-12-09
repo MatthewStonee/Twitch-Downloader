@@ -6,10 +6,15 @@ import Foundation
 /// before a job counts as done).
 ///
 /// It also stands in for ffmpeg's compress step (recognised by `-progress`): a fake input dump
-/// and progress, then an output half the input's size, so the rows read "50% smaller".
+/// and progress, then an output half the input's size, so the rows read "50% smaller". It holds
+/// at 40% for a few seconds, so UI tests can see the Compressing phase; with the launch
+/// environment `TD_STUB_COMPRESSION=hold` it holds there until cancelled. Stopping it takes a
+/// few seconds too, with one more progress block on the way, like ffmpeg finishing its file
+/// after SIGTERM (exit 255).
 nonisolated struct StubCommandRunner: CommandRunner {
     private let running = StubRuns()
     var files: InMemoryJobFiles?
+    var holdsCompression = ProcessInfo.processInfo.environment["TD_STUB_COMPRESSION"] == "hold"
 
     /// Like a CLI that exits on SIGTERM: ends the run with the shell-style 143.
     func terminate(_ requestID: UUID) {
@@ -26,11 +31,13 @@ nonisolated struct StubCommandRunner: CommandRunner {
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
         let running = running
         let files = files
+        let holdsCompression = holdsCompression
+        let isCompress = request.arguments.contains("-progress")
         let output = request.arguments.firstIndex(of: "--output").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
         return AsyncThrowingStream { continuation in
             let task = Task {
-                if request.arguments.contains("-progress") {
-                    await Self.fakeCompress(request, files: files, continuation: continuation)
+                if isCompress {
+                    await Self.fakeCompress(request, files: files, holds: holdsCompression, continuation: continuation)
                     return
                 }
                 if request.arguments.first == "info" {
@@ -66,8 +73,21 @@ nonisolated struct StubCommandRunner: CommandRunner {
             }
             running.add(request.id) {
                 task.cancel()
-                continuation.yield(.exited(143))
-                continuation.finish()
+                guard isCompress else {
+                    continuation.yield(.exited(143))
+                    continuation.finish()
+                    return
+                }
+                // ffmpeg on SIGTERM: a last progress block, then it finishes the file and exits 255.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    continuation.yield(.stdout("out_time_us=\(3 * Self.compressStep)"))
+                    continuation.yield(.stdout("speed=6.1x"))
+                    continuation.yield(.stdout("progress=end"))
+                    try? await Task.sleep(for: .seconds(3))
+                    continuation.yield(.exited(255))
+                    continuation.finish()
+                }
             }
             continuation.onTermination = { _ in
                 task.cancel()
@@ -76,16 +96,20 @@ nonisolated struct StubCommandRunner: CommandRunner {
         }
     }
 
-    /// ffmpeg: the input dump, five progress reports, then the output at half the input's size.
-    private static func fakeCompress(_ request: CommandRequest, files: InMemoryJobFiles?,
+    /// A fifth of the fake input's 2:04:30, in microseconds.
+    private static let compressStep = 1_494_000_000
+
+    /// ffmpeg: the input dump, five progress reports (holding at 40%), then the output at half
+    /// the input's size.
+    private static func fakeCompress(_ request: CommandRequest, files: InMemoryJobFiles?, holds: Bool,
                                      continuation: AsyncThrowingStream<CommandEvent, Error>.Continuation) async {
         let input = request.arguments.firstIndex(of: "-i").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
         let output = request.arguments.last.map { URL(fileURLWithPath: $0) }
         continuation.yield(.stderr("  Duration: 02:04:30.00, start: 0.000000, bitrate: 6000 kb/s"))
         for step in 1...5 {
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: step == 3 ? .seconds(holds ? 3_600 : 4) : .milliseconds(150))
             if Task.isCancelled { return }
-            continuation.yield(.stdout("out_time_us=\(step * 1_494_000_000)"))
+            continuation.yield(.stdout("out_time_us=\(step * compressStep)"))
             continuation.yield(.stdout("speed=6.1x"))
             continuation.yield(.stdout(step == 5 ? "progress=end" : "progress=continue"))
         }

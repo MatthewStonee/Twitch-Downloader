@@ -26,8 +26,9 @@ and gives it a native macOS interface with a download queue, history and progres
 - **VOD**: pick a quality after **Get Info**, trim a start and end time, or save audio only
   (`.m4a`). You can also save the stream's chat next to the video.
 - **Compress**: optionally re-encode a downloaded VOD to HEVC on the Mac's media engine
-  (High / Balanced / Small). It's usually 30–80% smaller than Twitch's file, depending on the
-  footage, and the queue and history show exactly how much space it saved.
+  (High / Balanced / Small). A 1080p30 VOD usually comes out 30–80% smaller than Twitch's file;
+  at 1080p60, busy gameplay saves little or nothing (the original is then kept). The queue and
+  history show exactly how much space it saved.
 - **Clip**: download a clip in any quality Twitch offers.
 - **Chat**: save chat as JSON, HTML or plain text. JSON and HTML can embed emotes and badges.
 - **Render**: turn a chat JSON file into a video, choosing its size, font size and background color.

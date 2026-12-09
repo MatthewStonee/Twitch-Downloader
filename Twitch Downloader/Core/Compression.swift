@@ -3,18 +3,33 @@ import Foundation
 /// How hard the optional "Compress" step squeezes a downloaded VOD: a re-encode to HEVC on the
 /// Mac's media engine (`hevc_videotoolbox`) after the download finishes.
 ///
-/// The `-q:v` values were calibrated on 1080p samples of VOD 436785577 against the downloaded
-/// H.264 source (6 Mbps) with VMAF (100 = identical to the source):
+/// The `-q:v` values were calibrated against the downloaded H.264 with VMAF (100 = identical to
+/// the download, so it measures the re-encode alone), on 3-minute samples, on an M1 Pro.
 ///
-/// | Preset   | `-q:v` | VMAF | Smaller than the download                     |
-/// |----------|--------|------|-----------------------------------------------|
-/// | High     | 60     | ~94  | 30% (busy game trailers) – 67% (stage, talk)  |
-/// | Balanced | 55     | ~92  | 43% – 73%                                     |
-/// | Small    | 50     | ~88  | 61% – 81%                                     |
+/// 1080p30, VOD 436785577 (6 Mbps; a stage presenter and a cinematic trailer), 6× realtime. The
+/// first calibration (2026-12-07, other samples of the same VOD) gave the wider ranges:
 ///
-/// The VMAF score stays put across content; the saving depends on how busy the picture is.
-/// Above ~65 the HEVC file can come out *bigger* than Twitch's H.264 (q70: +27%), which is
-/// why the queue keeps the original when the encode isn't smaller.
+/// | Preset   | `-q:v` | VMAF  | Smaller than the download       |
+/// |----------|--------|-------|---------------------------------|
+/// | High     | 60     | 93–94 | 43–51% (first calibration 30–67%) |
+/// | Balanced | 55     | 91.5  | 56–61% (43–73%)                 |
+/// | Small    | 50     | 87    | 70–73% (61–81%)                 |
+///
+/// 1080p60 (2026-12-08; 6–7 Mbps), 3.1× realtime. Worlds 2024 final, VOD 2292032683: busy
+/// gameplay and a near-static graphic. GDQ Flame Fatales 2025, VOD 2569041159: a rhythm-game run.
+///
+/// | Preset   | VMAF      | Size against the download                          |
+/// |----------|-----------|----------------------------------------------------|
+/// | High     | 90–92.5   | calm: 40% smaller; busy: 25–39% *bigger*           |
+/// | Balanced | 87–91     | calm: 51% smaller; busy: 5–11% *bigger*            |
+/// | Small    | 81.5–87.5 | calm: 65% smaller; busy: 22–24% smaller            |
+///
+/// Constant quality spends bits per frame, so 60 fps costs about twice the bits per second at
+/// the same `-q:v`, while Twitch's bitrate barely grows with the frame rate. Busy 1080p60 needs
+/// a file bigger than the download to reach VMAF 90 (q70: 2.5×). When the encode isn't smaller,
+/// the queue keeps the download. Values that meet the ~95/93/90 targets at 30 fps (65/60/54)
+/// would leave no preset that shrinks busy 60 fps footage, so the presets stay: they're 1.5–3
+/// VMAF points under the targets, well under one just-noticeable difference (about 6).
 nonisolated enum CompressionQuality: String, CaseIterable, Identifiable, Codable, Sendable {
     case high, balanced, small
 
@@ -37,7 +52,7 @@ nonisolated enum CompressionQuality: String, CaseIterable, Identifiable, Codable
         }
     }
 
-    /// The measured range of savings, for the VOD tab's caption.
+    /// The measured range of savings at 1080p30, for the VOD tab's caption.
     var typicalSavings: String {
         switch self {
         case .high: "30–67%"
@@ -45,6 +60,28 @@ nonisolated enum CompressionQuality: String, CaseIterable, Identifiable, Codable
         case .small: "61–81%"
         }
     }
+
+    /// What this preset does to 1080p60, where busy footage saves far less (see the table above).
+    var sixtyFPSNote: String {
+        switch self {
+        case .high: "At 1080p60, calm scenes come out about 40% smaller, but busy gameplay comes out bigger, "
+            + "so the download is kept."
+        case .balanced: "At 1080p60, calm scenes come out about 50% smaller, but busy gameplay comes out bigger, "
+            + "so the download is kept."
+        case .small: "At 1080p60 it's 22–65% smaller, but busy gameplay loses visible detail."
+        }
+    }
+
+    /// The VOD tab's caption: savings at both frame rates and the time the encode takes.
+    var caption: String {
+        "\(label) is usually \(typicalSavings) smaller than Twitch's 1080p30 file. \(sixtyFPSNote) "
+            + Self.encodeTime
+    }
+
+    /// 6× realtime at 1080p30 and 3.1× at 1080p60, measured on an M1 Pro. No-break spaces keep each
+    /// number with its unit when the caption wraps.
+    static let encodeTime = "It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for "
+        + "1080p60 (measured on an M1\u{00A0}Pro)."
 }
 
 /// How much a compressed VOD saved. Stored on the job and in history, because the original is

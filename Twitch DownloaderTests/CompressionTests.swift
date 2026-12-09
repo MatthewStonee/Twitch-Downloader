@@ -12,6 +12,19 @@ struct CompressionTests {
         #expect(CompressionQuality.allCases.map(\.label) == ["High", "Balanced", "Small"])
     }
 
+    /// The caption gives the measured savings at both frame rates and the measured time cost.
+    @Test func captionGivesSavingsAtBothFrameRatesAndTheTime() {
+        #expect(CompressionQuality.balanced.caption == "Balanced is usually 43–73% smaller than Twitch's 1080p30 "
+            + "file. At 1080p60, calm scenes come out about 50% smaller, but busy gameplay comes out bigger, so the "
+            + "download is kept. It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for "
+            + "1080p60 (measured on an M1\u{00A0}Pro).")
+        for quality in CompressionQuality.allCases {
+            #expect(quality.caption.contains(quality.typicalSavings))
+            #expect(quality.caption.contains("1080p60"))
+            #expect(quality.caption.hasSuffix(CompressionQuality.encodeTime))
+        }
+    }
+
     @Test(arguments: CompressionQuality.allCases)
     func compressArguments(_ quality: CompressionQuality) {
         let input = URL(fileURLWithPath: #"/Users/me/My Movies/XBOX - Match 'Final'.partial-1a2b3c4d.mp4"#)

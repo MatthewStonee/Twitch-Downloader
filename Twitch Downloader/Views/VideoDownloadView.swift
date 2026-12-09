@@ -207,8 +207,7 @@ private struct CompressControls: View {
                 }
             }
             if isOn {
-                Text("Re-encodes the video to HEVC once it's downloaded. \(quality.label) is usually "
-                    + "\(quality.typicalSavings) smaller than Twitch's file; fast-moving footage saves the least.")
+                Text(quality.caption)
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("vod.compressionCaption")

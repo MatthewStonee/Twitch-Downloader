@@ -17,10 +17,11 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp(appearance: String? = nil) -> XCUIApplication {
+    private func launchApp(appearance: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         // UI-test mode also resets the restored tab, so every test starts on VOD.
         app.launchArguments += ["-UITestMode"]
+        app.launchEnvironment.merge(environment) { $1 }
         if let appearance {
             app.launchEnvironment["TD_TEST_APPEARANCE"] = appearance == "Dark"
                 ? NSAppearance.Name.darkAqua.rawValue : NSAppearance.Name.aqua.rawValue
@@ -260,6 +261,8 @@ final class Twitch_DownloaderUITests: XCTestCase {
         let download = app.buttons["vod.download"]
         XCTAssertTrue(becomes(download, enabled: true))
         download.click()
+        // The stub's ffmpeg holds at 40% for a few seconds: the strip shows the phase, then the result.
+        XCTAssertTrue(app.staticTexts["Compressing"].waitForExistence(timeout: 10), "the strip shows the phase")
         XCTAssertTrue(app.staticTexts["Finished · 50% smaller"].waitForExistence(timeout: 15), "the activity strip")
 
         let smaller = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "50% smaller", "50% smaller")
@@ -275,6 +278,48 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(historyRow.waitForExistence(timeout: 5))
         XCTAssertTrue(wait(historyRow.descendants(matching: .any)["compression.summary"].firstMatch, smaller, timeout: 5),
                       "the history row keeps it")
+    }
+
+    /// Cancelling the optional step keeps the download. The stub's ffmpeg holds until cancelled,
+    /// then takes a few seconds to stop and prints one more progress block meanwhile, which must
+    /// not bring "Compressing" back.
+    @MainActor
+    func testCancellingCompressionKeepsTheDownload() throws {
+        let app = launchApp(environment: ["TD_STUB_COMPRESSION": "hold"])
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        XCTAssertTrue(element("vod.compressionQuality", in: app).waitForExistence(timeout: 5))
+
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+        let compressing = app.staticTexts["Compressing"]
+        XCTAssertTrue(compressing.waitForExistence(timeout: 10), "the strip shows the phase")
+
+        app.typeKey(".", modifierFlags: .command) // Downloads ▸ Cancel Current Download
+        let stopping = app.staticTexts["Stopping compression…"]
+        XCTAssertTrue(stopping.waitForExistence(timeout: 3), "the strip says it's stopping")
+        // ffmpeg's last progress block arrives 0.3 s into the stop; the state must hold.
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "late output")], timeout: 1)
+        XCTAssertTrue(stopping.exists, "still stopping after ffmpeg's late output")
+        XCTAssertFalse(compressing.exists, "the late output doesn't bring the phase back")
+
+        XCTAssertTrue(app.staticTexts["Finished"].waitForExistence(timeout: 10), "done: the download is kept")
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.Xbox E3 2019 Briefing", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let note = row.descendants(matching: .any)["job.compressionNote"].firstMatch
+        XCTAssertTrue(wait(note, NSPredicate(format: "label == %@ OR value == %@", "Not compressed: cancelled",
+                                             "Not compressed: cancelled"), timeout: 5), "\(note.label)")
+        XCTAssertFalse(row.descendants(matching: .any)["compression.summary"].firstMatch.exists, "no savings")
+        let saved = NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "Saved to ", "Saved to ")
+        XCTAssertTrue(row.staticTexts.matching(saved).firstMatch.exists, "the row says where the download is")
     }
 
     @MainActor

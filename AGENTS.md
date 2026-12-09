@@ -147,10 +147,25 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     space. If the compressed file can't be placed, both it and the download stay at their staging
     names. Several problems (ffmpeg failed *and* its partial can't be deleted) are all reported.
 
-  Presets are `-q:v` 60/55/50 for `hevc_videotoolbox`, calibrated 2026-12-07 with VMAF against 1080p
-  samples of VOD 436785577: about 94/92/88. Savings were 30–67% / 43–73% / 61–81% (busy trailers
-  save the least), at about 6× realtime for 1080p30 on an M1 Pro. Copy Command stays the CLI
-  command; the ffmpeg command is in the log.
+  Presets are `-q:v` 60/55/50 for `hevc_videotoolbox` (full tables in `CompressionQuality`'s doc
+  comment; VMAF against the download, 3-minute samples, M1 Pro):
+  - **1080p30** (VOD 436785577; 2026-12-07, re-checked 2026-12-08): VMAF 93–94 / 91.5 / 87, savings
+    30–67% / 43–73% / 61–81%, about 6× realtime (10 min per hour of video).
+  - **1080p60** (2026-12-08; Worlds 2024 final `2292032683`, GDQ Flame Fatales 2025 `2569041159`;
+    both are highlights, so they don't expire): VMAF 90–92.5 / 87–91 / 81.5–87.5, 3.1× realtime
+    (20 min per hour). Calm footage is 40% / 51% / 65% smaller, but busy gameplay comes out 25–39%
+    and 5–11% *bigger* at High and Balanced (so the download is kept: "Not smaller") and only
+    22–24% smaller at Small. Constant quality spends bits per frame, and Twitch's bitrate barely
+    grows from 30 to 60 fps.
+  - The targets were VMAF ~95/93/90. Meeting them at 30 fps (q65/60/54) would leave no preset that
+    shrinks busy 60 fps footage, so the presets stayed; they're within one just-noticeable
+    difference (about 6 VMAF points). The VOD tab's caption (`CompressionQuality.caption`) gives
+    both frame rates and the time cost.
+  - VMAF method: `[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_subsample=3`.
+    Pair frames by timestamp, not index: Twitch's timestamps skip, and `setpts=N/…` misaligns
+    frames (scores drop to ~15 at each skip).
+
+  Copy Command stays the CLI command; the ffmpeg command is in the log.
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
   `ColorPicker` ↔ `#RRGGBB`/`#AARRGGBB`; width/height must be even (H.264/yuv420p).
 - Out of scope: Twitch login/OAuth, auto-updates, bundling binaries.
@@ -187,7 +202,12 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   ffmpeg script) and `FakeFileSystem` sizes. `FakeFileSystem.block(_:)` makes every operation on a
   path throw, like a locked file (`unblock` frees it for a retry); the file-failure and quit
   tests (Retry, Stay Open, Quit Anyway) use it. In UI-test mode the stub fakes ffmpeg (it detects
-  `-progress`) and writes half the input's size, so the rows read "50% smaller".
+  `-progress`) and writes half the input's size, so the rows read "50% smaller". It holds at 40% for
+  4 s, so `testVODCompressShowsHowMuchSmaller` sees the Compressing phase. With the launch
+  environment `TD_STUB_COMPRESSION=hold` it holds until cancelled, then takes 3 s to stop and
+  prints a late `progress=end` block, like ffmpeg after SIGTERM.
+  `testCancellingCompressionKeepsTheDownload` checks that "Stopping compression…" holds through
+  that block and the download is kept.
 - UI tests drive the real mouse and keyboard: if another app comes to the front mid-run, clicks
   miss (or land in that app). Run them while the Mac is otherwise idle.
 - `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.
