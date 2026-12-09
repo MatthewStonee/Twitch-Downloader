@@ -13,8 +13,8 @@ import Foundation
 /// after SIGTERM (exit 255).
 nonisolated struct StubCommandRunner: CommandRunner {
     private let running = StubRuns()
+    private let compressionMode = ProcessInfo.processInfo.environment["TD_STUB_COMPRESSION"]
     var files: InMemoryJobFiles?
-    var holdsCompression = ProcessInfo.processInfo.environment["TD_STUB_COMPRESSION"] == "hold"
 
     /// Like a CLI that exits on SIGTERM: ends the run with the shell-style 143.
     func terminate(_ requestID: UUID) {
@@ -31,13 +31,20 @@ nonisolated struct StubCommandRunner: CommandRunner {
     func run(_ request: CommandRequest) -> AsyncThrowingStream<CommandEvent, Error> {
         let running = running
         let files = files
-        let holdsCompression = holdsCompression
+        let compressionMode = compressionMode
         let isCompress = request.arguments.contains("-progress")
         let output = request.arguments.firstIndex(of: "--output").map { URL(fileURLWithPath: request.arguments[$0 + 1]) }
         return AsyncThrowingStream { continuation in
             let task = Task {
                 if isCompress {
-                    await Self.fakeCompress(request, files: files, holds: holdsCompression, continuation: continuation)
+                    if compressionMode == "fail" {
+                        continuation.yield(.stderr("Error encoding the test video."))
+                        continuation.yield(.exited(1))
+                        continuation.finish()
+                    } else {
+                        await Self.fakeCompress(request, files: files, holds: compressionMode == "hold",
+                                                continuation: continuation)
+                    }
                     return
                 }
                 if request.arguments.first == "info" {

@@ -58,6 +58,13 @@ final class JobQueue {
     var isBusy: Bool { currentJob != nil }
     var hasFinishedJobs: Bool { jobs.contains { $0.status.isFinished } }
 
+    /// The output this job retained and can still reveal in Finder.
+    func revealableOutput(for job: DownloadJob) -> URL? {
+        guard job.status.isFinished, job.status != .cancelled,
+              let output = job.retainedOutputURL, files.exists(output) else { return nil }
+        return output
+    }
+
     @discardableResult
     func enqueue(_ options: JobOptions, title: String) -> DownloadJob {
         let job = DownloadJob(title: title, options: options)

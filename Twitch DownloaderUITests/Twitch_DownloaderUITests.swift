@@ -371,6 +371,26 @@ final class Twitch_DownloaderUITests: XCTestCase {
     }
 
     @MainActor
+    func testFailedCompressionCanRevealTheSavedDownload() throws {
+        let app = launchApp(environment: ["TD_STUB_COMPRESSION": "fail"])
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        let download = app.buttons["vod.download"]
+        XCTAssertTrue(becomes(download, enabled: true))
+        download.click()
+
+        XCTAssertTrue(app.staticTexts["Failed"].waitForExistence(timeout: 10))
+        app.buttons["activity.disclosure"].click()
+        let row = element("job.436785577", in: app)
+        let showInFinder = row.buttons["job.showInFinder"]
+        XCTAssertTrue(becomes(showInFinder, enabled: true), "the failed row can reveal the saved H.264 file")
+    }
+
+    @MainActor
     func testChatDownloadFormatSwitchesExtension() throws {
         let app = launchApp()
         selectTab("Chat", in: app)

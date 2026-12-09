@@ -85,6 +85,7 @@ Pure/core types are declared `nonisolated` so tests and background code can call
 - Tabs (Windows-app order): VOD, Clip, Chat, Render. Settings window (⌘,): CLI path, ffmpeg path,
   default folder, default quality, collision policy, download threads. Downloads menu: Cancel Current Download (⌘.),
   Clear Finished (⇧⌘K). Job rows have a context menu (Show in Finder, Copy Command, Cancel/Remove).
+  Finished rows can reveal any file the job retained, including the kept download after an error.
 - Quality picker is filled by a "Get Info" button that runs `info`; before that it offers Best/Worst/Audio.
   Clip quality names carry the frame rate when Twitch reports one (`720p30`), else just the
   height (`1080p`, as in the fixture). After Get Info, `QualityChoice.reconciled` matches a

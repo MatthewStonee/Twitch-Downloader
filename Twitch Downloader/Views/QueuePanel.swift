@@ -270,6 +270,7 @@ struct KindBadge: View {
 }
 
 struct JobRow: View {
+    @Environment(AppEnvironment.self) private var environment
     let job: DownloadJob
     var cancel: () -> Void
     var remove: () -> Void
@@ -316,8 +317,8 @@ struct JobRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("job.\(job.title)")
         .contextMenu {
-            if job.status == .done {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.outputURL]) }
+            if canShowInFinder {
+                Button("Show in Finder", action: showInFinder)
             }
             if let command = job.commandLine {
                 Button("Copy Command") {
@@ -337,6 +338,16 @@ struct JobRow: View {
     private var isFailed: Bool {
         if case .failed = job.status { return true }
         return false
+    }
+
+    private var canShowInFinder: Bool {
+        environment.queue.revealableOutput(for: job) != nil
+    }
+
+    private func showInFinder() {
+        if let output = environment.queue.revealableOutput(for: job) {
+            NSWorkspace.shared.activateFileViewerSelecting([output])
+        }
     }
 
     private var statusLine: String {
@@ -367,16 +378,14 @@ struct JobRow: View {
                 .buttonStyle(.borderless)
                 .help("Cancel")
                 .accessibilityIdentifier("job.cancel")
-        case .done:
-            Button("Show in Finder", systemImage: "magnifyingglass.circle") {
-                NSWorkspace.shared.activateFileViewerSelecting([job.outputURL])
+        case .done, .failed, .cancelled:
+            if canShowInFinder {
+                Button("Show in Finder", systemImage: "magnifyingglass.circle", action: showInFinder)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Show in Finder")
+                    .accessibilityIdentifier("job.showInFinder")
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help("Show in Finder")
-            .accessibilityIdentifier("job.showInFinder")
-            removeButton
-        case .failed, .cancelled:
             removeButton
         }
     }

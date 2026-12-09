@@ -549,15 +549,17 @@ struct JobQueueTests {
         #expect(job.log.contains { $0.text == "Kept the incomplete file as /tmp/out/vod (incomplete).mp4." })
     }
 
-    @Test func failedJobsWithAnEmptyFileLeaveNothing() async throws {
-        let fs = FakeFileSystem()
+    @Test func failedJobsWithAnEmptyFileLeaveTheExistingDestinationAlone() async {
+        let destination = "/tmp/out/vod.mp4"
+        let fs = FakeFileSystem(files: [destination])
         let runner = FakeCommandRunner(.events([.exited(1)]))
         let queue = makeQueue(runner, fs: fs, cliWrites: false)
         runner.onRun = { request in fs.add(self.outputArgument(request) ?? "", size: 0) }
         let job = queue.enqueue(vod(), title: "VOD")
         await queue.waitUntilIdle()
-        #expect(fs.files.isEmpty)
-        #expect(job.outputURL.path(percentEncoded: false) == "/tmp/out/vod.mp4")
+        #expect(fs.files == [destination])
+        #expect(job.outputURL.path(percentEncoded: false) == destination)
+        #expect(queue.revealableOutput(for: job) == nil, "the older file belongs to another download")
     }
 
     /// A9: chat render exits 0 even when FFmpeg failed, so success needs a non-empty file.

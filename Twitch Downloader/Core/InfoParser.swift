@@ -47,7 +47,7 @@ extension QualityChoice {
     }
 
     /// 720 for "720p60" or "720p".
-    static func height(of name: String) -> Int? {
+    nonisolated static func height(of name: String) -> Int? {
         name.firstMatch(of: /^(\d+)p/).flatMap { Int($0.1) }
     }
 
@@ -67,7 +67,7 @@ extension QualityChoice {
     }
 
     /// 60 for "1080p60"; nil for a name without a frame rate ("1080p").
-    static func frameRate(of name: String) -> Int? {
+    nonisolated static func frameRate(of name: String) -> Int? {
         name.wholeMatch(of: /\d+p(\d+)/).flatMap { Int($0.1) }
     }
 }

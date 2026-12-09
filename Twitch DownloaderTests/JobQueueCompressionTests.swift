@@ -325,6 +325,7 @@ struct JobQueueCompressionTests {
         #expect(job.exitCode == 0, "the download and the encode both worked")
         #expect(job.compressionResult == nil, "no savings while the download is still there")
         #expect(path(job.outputURL) == "/tmp/out/vod.mp4", "points at the usable file")
+        #expect(queue.revealableOutput(for: job) == job.outputURL)
         #expect(Set(fs.files) == ["/tmp/out/vod.mp4", staging])
         #expect(bytes(fs, "/tmp/out/vod.mp4") == 400)
         #expect(bytes(fs, staging) == 1_000)
@@ -334,6 +335,9 @@ struct JobQueueCompressionTests {
         #expect(entry.failureMessage == job.statusText)
         #expect(entry.outputPath == "/tmp/out/vod.mp4")
         #expect(entry.compression == nil)
+
+        try fs.remove(job.outputURL)
+        #expect(queue.revealableOutput(for: job) == nil, "the file was removed from disk")
     }
 
     @Test func anEncodeThatIsNotSmallerAndCannotBeDeletedIsReported() async throws {
