@@ -157,13 +157,25 @@ Pure/core types are declared `nonisolated` so tests and background code can call
     and 5–11% *bigger* at High and Balanced (so the download is kept: "Not smaller") and only
     22–24% smaller at Small. Constant quality spends bits per frame, and Twitch's bitrate barely
     grows from 30 to 60 fps.
+  - **720p60** (2026-12-09; the same three scenes, 3.0–3.2 Mbps): VMAF 89–92 / 86–90 / 80–86.5,
+    5.2× realtime (12 min per hour). Busy gameplay is again 34% and 11–14% *bigger* at High and
+    Balanced; calm footage saves less than at 1080p60 (28% / 39% / 54%), busy Small 13–20%.
   - The targets were VMAF ~95/93/90. Meeting them at 30 fps (q65/60/54) would leave no preset that
     shrinks busy 60 fps footage, so the presets stayed; they're within one just-noticeable
-    difference (about 6 VMAF points). The VOD tab's caption (`CompressionQuality.caption`) gives
-    both frame rates and the time cost.
+    difference (about 6 VMAF points).
   - VMAF method: `[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_subsample=3`.
     Pair frames by timestamp, not index: Twitch's timestamps skip, and `setpts=N/…` misaligns
     frames (scores drop to ~15 at each skip).
+
+  The caption under the picker (`CompressionQuality.caption(for:)`) fits the stream about to be
+  downloaded, `QualityChoice.streamName(in:)` of the Get Info list. Best is the first video quality
+  (the source) and Worst the last, as the CLI picks them (verified 2026-12-09: `best` 1080p60,
+  `worst` 160p30). Before Get Info nothing is certain, not even a named default (the CLI falls back
+  from a missing name to the same height), so the caption gives both frame rates. At 30 fps it
+  gives the 30 fps figures. Above 30 fps at High or Balanced (`warns(for:)`) it's a warning with an
+  orange triangle (`vod.compressionWarning`): busy gameplay usually comes out bigger, so the
+  download is kept after the whole encode; it suggests Small or turning Compress off. Small at
+  60 fps gives its 60 fps figures without the warning.
 
   Copy Command stays the CLI command; the ffmpeg command is in the log.
 - Chat download format picker swaps the output extension (even on a custom path). Chat render bridges
@@ -207,7 +219,8 @@ Pure/core types are declared `nonisolated` so tests and background code can call
   environment `TD_STUB_COMPRESSION=hold` it holds until cancelled, then takes 3 s to stop and
   prints a late `progress=end` block, like ffmpeg after SIGTERM.
   `testCancellingCompressionKeepsTheDownload` checks that "Stopping compression…" holds through
-  that block and the download is kept.
+  that block and the download is kept. The stub's VOD offers `1080p60 (Source)` and `720p30`, so
+  `testCompressCaptionWarnsAboutSixtyFPS` sees the warning on Best and the 30 fps caption on 720p30.
 - UI tests drive the real mouse and keyboard: if another app comes to the front mid-run, clicks
   miss (or land in that app). Run them while the Mac is otherwise idle.
 - `JobQueue`/`DownloadJob` are MainActor (app default isolation), so their tests are `@MainActor`.

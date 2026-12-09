@@ -50,6 +50,26 @@ extension QualityChoice {
     static func height(of name: String) -> Int? {
         name.firstMatch(of: /^(\d+)p/).flatMap { Int($0.1) }
     }
+
+    /// The name of the video stream this choice downloads, from the qualities Get Info listed:
+    /// Best is the first (Twitch lists the source first) and Worst the last, which is what the
+    /// CLI picks (verified 2026-12-09: `best` 1080p60 source, `worst` 160p30). Nil until Get Info
+    /// lists it: before that even a name isn't certain, because the CLI falls back from a name
+    /// it can't find to the same height ("1080p60" downloads 1080p30 from a 30 fps VOD).
+    func streamName(in options: [QualityOption]) -> String? {
+        let videos = options.filter { !$0.isAudioOnly }
+        return switch self {
+        case .named(let name): videos.contains { $0.name == name } ? name : nil
+        case .best: videos.first?.name
+        case .worst: videos.last?.name
+        case .audioOnly: nil
+        }
+    }
+
+    /// 60 for "1080p60"; nil for a name without a frame rate ("1080p").
+    static func frameRate(of name: String) -> Int? {
+        name.wholeMatch(of: /\d+p(\d+)/).flatMap { Int($0.1) }
+    }
 }
 
 /// What "Get Info" learns about a VOD or clip.

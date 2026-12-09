@@ -242,11 +242,8 @@ final class Twitch_DownloaderUITests: XCTestCase {
         compress.click()
         let small = element("vod.compressionQuality", in: app).radioButtons["Small"]
         XCTAssertTrue(wait(small, NSPredicate(format: "isHittable == true"), timeout: 5))
-        let caption = element("vod.compressionCaption", in: app)
-        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "43–73%"), timeout: 5),
-                      "Balanced by default: \(caption.value ?? "")")
         small.click()
-        XCTAssertTrue(wait(caption, NSPredicate(format: "value CONTAINS %@", "61–81%"), timeout: 5))
+        XCTAssertTrue(wait(small, NSPredicate(format: "value == 1"), timeout: 5), "Small is selected")
 
         // Audio only has no video to compress.
         let quality = app.popUpButtons["vod.quality"]
@@ -278,6 +275,57 @@ final class Twitch_DownloaderUITests: XCTestCase {
         XCTAssertTrue(historyRow.waitForExistence(timeout: 5))
         XCTAssertTrue(wait(historyRow.descendants(matching: .any)["compression.summary"].firstMatch, smaller, timeout: 5),
                       "the history row keeps it")
+    }
+
+    /// The caption fits the stream about to be downloaded: both frame rates before Get Info,
+    /// a warning for the stub's 1080p60 source at Balanced (busy gameplay comes out bigger),
+    /// none at Small, and the 30 fps figures for 720p30.
+    @MainActor
+    func testCompressCaptionWarnsAboutSixtyFPS() throws {
+        let app = launchApp()
+        let input = app.textFields["vod.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        replaceText(in: input, with: "436785577")
+        let compress = element("vod.compress", in: app)
+        XCTAssertTrue(compress.waitForExistence(timeout: 5))
+        compress.click()
+        let caption = element("vod.compressionCaption", in: app)
+        let warning = element("vod.compressionWarning", in: app)
+        func says(_ text: String) -> Bool {
+            wait(caption, NSPredicate(format: "value CONTAINS %@", text), timeout: 5)
+        }
+        func snapshot(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        XCTAssertTrue(says("1080p30") && says("1080p60"), "before Get Info, both: \(caption.value ?? "")")
+        XCTAssertFalse(warning.exists, "nothing to warn about yet")
+        snapshot("1 before Get Info")
+
+        app.buttons["vod.getInfo"].click()
+        XCTAssertTrue(app.staticTexts["Xbox E3 2019 Briefing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), "Best is the 1080p60 source")
+        XCTAssertTrue(says("bigger at Balanced"), "\(caption.value ?? "")")
+        snapshot("2 1080p60 Balanced")
+
+        element("vod.compressionQuality", in: app).radioButtons["Small"].click()
+        XCTAssertTrue(says("Small makes busy gameplay"), "\(caption.value ?? "")")
+        XCTAssertTrue(wait(warning, NSPredicate(format: "exists == false"), timeout: 5), "Small still saves space")
+        snapshot("3 1080p60 Small")
+
+        element("vod.compressionQuality", in: app).radioButtons["Balanced"].click()
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        let quality = app.popUpButtons["vod.quality"]
+        quality.click()
+        app.menuItems["720p30"].click()
+        XCTAssertTrue(says("43–73%"), "\(caption.value ?? "")")
+        let thirty = caption.value as? String ?? ""
+        XCTAssertFalse(thirty.contains("1080p60") || thirty.contains("fps"), "only 30 fps figures: \(thirty)")
+        XCTAssertTrue(wait(warning, NSPredicate(format: "exists == false"), timeout: 5))
+        snapshot("4 720p30 Balanced")
     }
 
     /// Cancelling the optional step keeps the download. The stub's ffmpeg holds until cancelled,

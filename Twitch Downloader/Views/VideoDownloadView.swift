@@ -55,7 +55,8 @@ struct VideoDownloadView: View {
             }
             // Its own row: next to Trim and Include chat it would overflow the narrowest window.
             if form.quality != .audioOnly {
-                CompressControls(isOn: $compress, quality: $compressionQuality)
+                CompressControls(isOn: $compress, quality: $compressionQuality,
+                                 stream: form.quality.streamName(in: loader.info?.qualities ?? []))
             }
             Divider()
             OutputFileField(path: $form.outputPath,
@@ -183,10 +184,13 @@ struct VideoDownloadView: View {
 }
 
 /// The VOD tab's "Compress" switch: re-encode to HEVC after downloading, at a chosen quality.
-/// Both choices are remembered between launches.
+/// Both choices are remembered between launches. The caption fits the stream about to be
+/// downloaded once Get Info has listed it, and warns when the encode probably won't be smaller.
 private struct CompressControls: View {
     @Binding var isOn: Bool
     @Binding var quality: CompressionQuality
+    /// The stream's name ("1080p60"), or nil before Get Info.
+    var stream: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -194,7 +198,7 @@ private struct CompressControls: View {
                 Toggle("Compress", isOn: $isOn)
                     .toggleStyle(.switch)
                     .help("After downloading, re-encode the video to HEVC on the Mac's media engine. "
-                        + "Takes extra time; saves a lot of space.")
+                        + "Takes extra time; usually saves a lot of space.")
                     .accessibilityIdentifier("vod.compress")
                 if isOn {
                     Picker("Compression quality", selection: $quality) {
@@ -207,10 +211,20 @@ private struct CompressControls: View {
                 }
             }
             if isOn {
-                Text(quality.caption)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("vod.compressionCaption")
+                let warns = quality.warns(for: stream)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if warns {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Warning")
+                            .accessibilityIdentifier("vod.compressionWarning")
+                    }
+                    Text(quality.caption(for: stream))
+                        .foregroundStyle(warns ? .primary : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("vod.compressionCaption")
+                }
+                .font(.callout)
             }
         }
     }

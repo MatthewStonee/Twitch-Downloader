@@ -131,6 +131,9 @@ nonisolated struct StubCommandRunner: CommandRunner {
     #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="chunked",NAME="1080p60",AUTOSELECT=NO,DEFAULT=NO
     #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080,VIDEO="chunked",FRAME-RATE=60.000
     https://example.invalid/chunked/index-dvr.m3u8
+    #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="720p30",NAME="720p",AUTOSELECT=YES,DEFAULT=YES
+    #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,VIDEO="720p30",FRAME-RATE=30.000
+    https://example.invalid/720p30/index-dvr.m3u8
     #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="audio_only",NAME="Audio Only",AUTOSELECT=NO,DEFAULT=NO
     #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="mp4a.40.2",VIDEO="audio_only"
     https://example.invalid/audio_only/index-dvr.m3u8

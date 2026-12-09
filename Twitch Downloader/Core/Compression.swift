@@ -24,6 +24,14 @@ import Foundation
 /// | Balanced | 87–91     | calm: 51% smaller; busy: 5–11% *bigger*            |
 /// | Small    | 81.5–87.5 | calm: 65% smaller; busy: 22–24% smaller            |
 ///
+/// 720p60 (2026-12-09; the same three scenes, which Twitch gives 3.0–3.2 Mbps), 5.2× realtime:
+///
+/// | Preset   | VMAF    | Size against the download                  |
+/// |----------|---------|--------------------------------------------|
+/// | High     | 89–92   | calm: 28% smaller; busy: 34% *bigger*      |
+/// | Balanced | 86–90   | calm: 39% smaller; busy: 11–14% *bigger*   |
+/// | Small    | 80–86.5 | calm: 54% smaller; busy: 13–20% smaller    |
+///
 /// Constant quality spends bits per frame, so 60 fps costs about twice the bits per second at
 /// the same `-q:v`, while Twitch's bitrate barely grows with the frame rate. Busy 1080p60 needs
 /// a file bigger than the download to reach VMAF 90 (q70: 2.5×). When the encode isn't smaller,
@@ -61,27 +69,54 @@ nonisolated enum CompressionQuality: String, CaseIterable, Identifiable, Codable
         }
     }
 
-    /// What this preset does to 1080p60, where busy footage saves far less (see the table above).
-    var sixtyFPSNote: String {
+    /// How much calm 60 fps footage saves at 1080p60, or at 720p60 (Twitch gives it less than half
+    /// the bitrate, so there's less to save). Busy footage: see `warns(for:)`.
+    private func calmSixtyFPSSavings(at720p: Bool) -> String {
         switch self {
-        case .high: "At 1080p60, calm scenes come out about 40% smaller, but busy gameplay comes out bigger, "
-            + "so the download is kept."
-        case .balanced: "At 1080p60, calm scenes come out about 50% smaller, but busy gameplay comes out bigger, "
-            + "so the download is kept."
-        case .small: "At 1080p60 it's 22–65% smaller, but busy gameplay loses visible detail."
+        case .high: at720p ? "30%" : "40%"
+        case .balanced: at720p ? "40%" : "50%"
+        case .small: at720p ? "55%" : "65%"
         }
     }
 
-    /// The VOD tab's caption: savings at both frame rates and the time the encode takes.
-    var caption: String {
-        "\(label) is usually \(typicalSavings) smaller than Twitch's 1080p30 file. \(sixtyFPSNote) "
-            + Self.encodeTime
+    /// Whether busy footage of `stream` (a quality name such as "1080p60") probably comes out
+    /// bigger than the download, so the queue would keep the download after a long encode: any
+    /// frame rate above 30 at High or Balanced. False while the stream isn't known.
+    func warns(for stream: String?) -> Bool {
+        guard self != .small, let fps = stream.flatMap(QualityChoice.frameRate(of:)) else { return false }
+        return fps > 30
     }
 
-    /// 6× realtime at 1080p30 and 3.1× at 1080p60, measured on an M1 Pro. No-break spaces keep each
-    /// number with its unit when the caption wraps.
-    static let encodeTime = "It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for "
-        + "1080p60 (measured on an M1\u{00A0}Pro)."
+    /// The VOD tab's caption for `stream`, the quality about to be downloaded ("1080p60", or nil
+    /// until Get Info lists it): the savings and encode time measured at its frame rate, or at
+    /// both frame rates while it isn't known. No-break spaces keep numbers with their units.
+    func caption(for stream: String?) -> String {
+        guard let stream, let fps = QualityChoice.frameRate(of: stream) else {
+            return "\(label) is usually \(typicalSavings) smaller than Twitch's 1080p30 file. At 1080p60, calm "
+                + "scenes come out about \(calmSixtyFPSSavings(at720p: false)) smaller, but busy gameplay "
+                + (self == .small ? "only about 20%, with softer detail. " : "comes out bigger, so the download is kept. ")
+                + "It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for 1080p60 "
+                + "(on an M1\u{00A0}Pro)."
+        }
+        guard fps > 30 else {
+            return "\(label) is usually \(typicalSavings) smaller than Twitch's 1080p30 file. It takes about "
+                + "10\u{00A0}min per hour of video (1080p30 on an M1\u{00A0}Pro)."
+        }
+        // Measured at 1080p60 (3.1× realtime) and 720p60 (5.2×): a lower 60 fps quality is closest
+        // to 720p60, a higher one to 1080p60. The text names the format the figures come from.
+        let at720p = (QualityChoice.height(of: stream) ?? 1080) <= 720
+        let measured = "\(at720p ? 12 : 20)\u{00A0}min of encoding per hour of video "
+            + "(\(at720p ? "720p60" : "1080p60") on an M1\u{00A0}Pro)"
+        let calm = calmSixtyFPSSavings(at720p: at720p)
+        if self == .small {
+            return "This quality is \(fps)\u{00A0}fps. Small makes busy gameplay about \(at720p ? "15%" : "20%") "
+                + "smaller, with visibly softer detail, and calm scenes about \(calm) smaller. It takes about "
+                + "\(measured)."
+        }
+        return "This quality is \(fps)\u{00A0}fps. Busy gameplay usually comes out bigger at \(label), so the "
+            + "download is kept as it is, after about \(measured). Calm scenes come out about \(calm) smaller. "
+            + "For mostly gameplay, choose Small or turn off Compress."
+    }
 }
 
 /// How much a compressed VOD saved. Stored on the job and in history, because the original is

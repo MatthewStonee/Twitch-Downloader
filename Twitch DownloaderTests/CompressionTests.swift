@@ -12,17 +12,55 @@ struct CompressionTests {
         #expect(CompressionQuality.allCases.map(\.label) == ["High", "Balanced", "Small"])
     }
 
-    /// The caption gives the measured savings at both frame rates and the measured time cost.
-    @Test func captionGivesSavingsAtBothFrameRatesAndTheTime() {
-        #expect(CompressionQuality.balanced.caption == "Balanced is usually 43–73% smaller than Twitch's 1080p30 "
-            + "file. At 1080p60, calm scenes come out about 50% smaller, but busy gameplay comes out bigger, so the "
-            + "download is kept. It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for "
-            + "1080p60 (measured on an M1\u{00A0}Pro).")
+    /// Before Get Info lists the stream, the caption gives both frame rates and never warns.
+    @Test func captionBeforeGetInfoGivesBothFrameRates() {
+        #expect(CompressionQuality.balanced.caption(for: nil) == "Balanced is usually 43–73% smaller than Twitch's "
+            + "1080p30 file. At 1080p60, calm scenes come out about 50% smaller, but busy gameplay comes out bigger, "
+            + "so the download is kept. It takes about 10\u{00A0}min per hour of 1080p30 video and 20\u{00A0}min for "
+            + "1080p60 (on an M1\u{00A0}Pro).")
+        #expect(CompressionQuality.small.caption(for: nil).contains("busy gameplay only about 20%, with softer detail"))
         for quality in CompressionQuality.allCases {
-            #expect(quality.caption.contains(quality.typicalSavings))
-            #expect(quality.caption.contains("1080p60"))
-            #expect(quality.caption.hasSuffix(CompressionQuality.encodeTime))
+            #expect(quality.caption(for: nil).contains(quality.typicalSavings))
+            #expect(quality.caption(for: "1080p") == quality.caption(for: nil), "a name without a frame rate")
+            #expect(!quality.warns(for: nil))
         }
+    }
+
+    @Test func thirtyFPSCaptionHasOnlyThirtyFPSFigures() {
+        #expect(CompressionQuality.balanced.caption(for: "720p30") == "Balanced is usually 43–73% smaller than "
+            + "Twitch's 1080p30 file. It takes about 10\u{00A0}min per hour of video (1080p30 on an M1\u{00A0}Pro).")
+        for quality in CompressionQuality.allCases {
+            #expect(!quality.warns(for: "1080p30"))
+            #expect(!quality.caption(for: "1080p30").contains("60"))
+        }
+    }
+
+    /// Busy 60 fps gameplay comes out bigger at High and Balanced (measured at 1080p60 and
+    /// 720p60), so the queue keeps the download after the whole encode.
+    @Test func sixtyFPSWarnsAtHighAndBalanced() {
+        #expect(CompressionQuality.high.warns(for: "1080p60"))
+        #expect(CompressionQuality.balanced.warns(for: "720p60"))
+        #expect(CompressionQuality.balanced.warns(for: "1080p50"), "anything above 30")
+        #expect(!CompressionQuality.small.warns(for: "1080p60"), "Small still saves space")
+        #expect(!CompressionQuality.balanced.warns(for: "1080p"), "no frame rate, no warning")
+        #expect(CompressionQuality.balanced.caption(for: "1080p60") == "This quality is 60\u{00A0}fps. Busy gameplay "
+            + "usually comes out bigger at Balanced, so the download is kept as it is, after about 20\u{00A0}min of "
+            + "encoding per hour of video (1080p60 on an M1\u{00A0}Pro). Calm scenes come out about 50% smaller. "
+            + "For mostly gameplay, choose Small or turn off Compress.")
+        #expect(CompressionQuality.small.caption(for: "1080p60") == "This quality is 60\u{00A0}fps. Small makes busy "
+            + "gameplay about 20% smaller, with visibly softer detail, and calm scenes about 65% smaller. It takes "
+            + "about 20\u{00A0}min of encoding per hour of video (1080p60 on an M1\u{00A0}Pro).")
+    }
+
+    /// 720p60 gets less than half 1080p60's bitrate, so it saves less (measured 2026-12-09), and
+    /// a lower 60 fps quality is closest to it.
+    @Test func sixtyFPSFiguresFollowTheResolution() {
+        #expect(CompressionQuality.small.caption(for: "720p60") == "This quality is 60\u{00A0}fps. Small makes busy "
+            + "gameplay about 15% smaller, with visibly softer detail, and calm scenes about 55% smaller. It takes "
+            + "about 12\u{00A0}min of encoding per hour of video (720p60 on an M1\u{00A0}Pro).")
+        #expect(CompressionQuality.balanced.caption(for: "720p60").contains("Calm scenes come out about 40% smaller"))
+        #expect(CompressionQuality.high.caption(for: "480p60").contains("about 30% smaller"))
+        #expect(CompressionQuality.high.caption(for: "1440p60").contains("(1080p60 on an M1\u{00A0}Pro)"))
     }
 
     @Test(arguments: CompressionQuality.allCases)
